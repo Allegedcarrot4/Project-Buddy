@@ -1,7 +1,8 @@
 #include "face_animation.h"
 
 // Face geometry for 320x172 landscape display
-// Two large TALL vertical pill eyes (rounded top/bottom, straight sides)
+// One big white circle face (bleeds off the top & bottom edges) with two
+// black slanted pill eyes cut out of it: the Grok Bot app icon look.
 static constexpr int16_t FACE_CENTER_X = 160;  // Horizontal center
 static constexpr int16_t FACE_CENTER_Y = 86;   // Vertical center
 
@@ -35,15 +36,23 @@ FaceAnimation::FaceAnimation(DisplayManager* display)
 
     // Resting pose: both eyes fully open. Used as the morph source for the
     // very first expression switch so nothing pops into place.
-    m_from_L = m_drawn_L = makePose(FACE_CENTER_X - PILL_EYE_SEP / 2,
-                                    FACE_CENTER_Y + PILL_EYE_Y_OFFSET,
-                                    PILL_EYE_W, PILL_EYE_H, 0.0f);
-    m_from_R = m_drawn_R = makePose(FACE_CENTER_X + PILL_EYE_SEP / 2,
-                                    FACE_CENTER_Y + PILL_EYE_Y_OFFSET,
-                                    PILL_EYE_W, PILL_EYE_H, 0.0f);
+    m_from_L = m_drawn_L = leftEye(0, 0, 0.0f);
+    m_from_R = m_drawn_R = rightEye(0, 0, 0.0f);
 }
 
 FaceAnimation::~FaceAnimation() {
+}
+
+FaceAnimation::EyePose FaceAnimation::leftEye(int16_t dx, int16_t dy, float lid) {
+    return makePose(FACE_CENTER_X + EYE_LEFT_OFFSET_X + dx,
+                    FACE_CENTER_Y + EYE_LEFT_OFFSET_Y + dy,
+                    EYE_LEFT_THICKNESS, EYE_LENGTH, lid);
+}
+
+FaceAnimation::EyePose FaceAnimation::rightEye(int16_t dx, int16_t dy, float lid) {
+    return makePose(FACE_CENTER_X + EYE_RIGHT_OFFSET_X + dx,
+                    FACE_CENTER_Y + EYE_RIGHT_OFFSET_Y + dy,
+                    EYE_RIGHT_THICKNESS, EYE_LENGTH, lid);
 }
 
 void FaceAnimation::setState(FaceState state) {
@@ -162,11 +171,12 @@ void FaceAnimation::render() {
     float speak_out = m_from_speak_amt * (1.0f - t);
     if (speak_out > speak_amt) speak_amt = speak_out;
 
+    // Black screen -> white face circle -> black eyes cut out of it
     m_display->clearScreen(COLOR_BLACK);
-
+    drawFaceCircle();
     drawEye(left);
     drawEye(right);
-    if (listen_amt > 0.0f) drawListeningBars(left, listen_amt);
+    if (listen_amt > 0.0f) drawListeningBars(listen_amt);
     if (speak_amt > 0.0f) drawSpeakingWave(speak_amt);
 
     // Remember what is on screen for the next expression switch
@@ -201,245 +211,186 @@ void FaceAnimation::computeTarget(EyePose& left, EyePose& right) {
 void FaceAnimation::computeIdle(EyePose& left, EyePose& right) {
     uint32_t now = millis();
 
-    // Compute blink lid value (0 = open, 1 = closed)
+    // Blink lid value (0 = open, 1 = closed)
     float lid = 0.0f;
     if (now - m_blink_phase_ms < BLINK_DURATION_MS) {
-        // Blink curve: close fast, open slower
-        uint32_t d = now - m_blink_phase_ms;
-        if (d < BLINK_DURATION_MS / 2) {
-            // Closing phase
-            float t = static_cast<float>(d) / (BLINK_DURATION_MS / 2);
-            lid = smoothstep(t);
-        } else {
-            // Opening phase
-            float t = static_cast<float>(d - BLINK_DURATION_MS / 2) / (BLINK_DURATION_MS / 2);
-            lid = 1.0f - smoothstep(t);
-        }
+        lid = lidCurve(now - m_blink_phase_ms, BLINK_DURATION_MS);
     }
 
-    int16_t eye_y = FACE_CENTER_Y + PILL_EYE_Y_OFFSET + m_eye_offset_y;
-    left = makePose(FACE_CENTER_X - PILL_EYE_SEP / 2 + m_eye_offset_x,
-                    eye_y, PILL_EYE_W, PILL_EYE_H, lid);
-    right = makePose(FACE_CENTER_X + PILL_EYE_SEP / 2 + m_eye_offset_x,
-                     eye_y, PILL_EYE_W, PILL_EYE_H, lid);
+    left = leftEye(m_eye_offset_x, m_eye_offset_y, lid);
+    right = rightEye(m_eye_offset_x, m_eye_offset_y, lid);
 }
 
 void FaceAnimation::computeBlink(EyePose& left, EyePose& right) {
-    // Both eyes fully closed (lid 1.0 draws as a thin horizontal line)
-    int16_t eye_y = FACE_CENTER_Y + PILL_EYE_Y_OFFSET;
-    left = makePose(FACE_CENTER_X - PILL_EYE_SEP / 2, eye_y,
-                    PILL_EYE_W, PILL_EYE_H, 1.0f);
-    right = makePose(FACE_CENTER_X + PILL_EYE_SEP / 2, eye_y,
-                     PILL_EYE_W, PILL_EYE_H, 1.0f);
+    // Both eyes fully closed (lid 1.0 draws as a thin slanted line)
+    left = leftEye(0, 0, 1.0f);
+    right = rightEye(0, 0, 1.0f);
 }
 
 void FaceAnimation::computeWinkLeft(EyePose& left, EyePose& right) {
     uint32_t elapsed = millis() - m_wink_start_ms;
-
-    // Wink curve: close then open
-    float lid = 0.0f;
-    if (elapsed < WINK_DURATION_MS / 2) {
-        float t = static_cast<float>(elapsed) / (WINK_DURATION_MS / 2);
-        lid = smoothstep(t);
-    } else {
-        float t = static_cast<float>(elapsed - WINK_DURATION_MS / 2) / (WINK_DURATION_MS / 2);
-        lid = 1.0f - smoothstep(t);
-    }
-
-    int16_t eye_y = FACE_CENTER_Y + PILL_EYE_Y_OFFSET;
-    left = makePose(FACE_CENTER_X - PILL_EYE_SEP / 2, eye_y,
-                    PILL_EYE_W, PILL_EYE_H, lid);
-    right = makePose(FACE_CENTER_X + PILL_EYE_SEP / 2, eye_y,
-                     PILL_EYE_W, PILL_EYE_H, 0.0f);
+    float lid = lidCurve(elapsed, WINK_DURATION_MS);
+    left = leftEye(0, 0, lid);
+    right = rightEye(0, 0, 0.0f);
 }
 
 void FaceAnimation::computeWinkRight(EyePose& left, EyePose& right) {
     uint32_t elapsed = millis() - m_wink_start_ms;
-
-    float lid = 0.0f;
-    if (elapsed < WINK_DURATION_MS / 2) {
-        float t = static_cast<float>(elapsed) / (WINK_DURATION_MS / 2);
-        lid = smoothstep(t);
-    } else {
-        float t = static_cast<float>(elapsed - WINK_DURATION_MS / 2) / (WINK_DURATION_MS / 2);
-        lid = 1.0f - smoothstep(t);
-    }
-
-    int16_t eye_y = FACE_CENTER_Y + PILL_EYE_Y_OFFSET;
-    left = makePose(FACE_CENTER_X - PILL_EYE_SEP / 2, eye_y,
-                    PILL_EYE_W, PILL_EYE_H, 0.0f);
-    right = makePose(FACE_CENTER_X + PILL_EYE_SEP / 2, eye_y,
-                     PILL_EYE_W, PILL_EYE_H, lid);
+    float lid = lidCurve(elapsed, WINK_DURATION_MS);
+    left = leftEye(0, 0, 0.0f);
+    right = rightEye(0, 0, lid);
 }
 
 void FaceAnimation::computeDizzy(EyePose& left, EyePose& right) {
     uint32_t elapsed = millis() - m_dizzy_start_ms;
 
-    // Eyes spin in opposite directions
+    // Eyes spin in opposite directions around their resting spots
     float angle = static_cast<float>(elapsed) * 0.013f; // radians per ms
-    int16_t spin_r = 8; // how far the eyes spin from center
+    const int16_t spin_r = 8; // how far the eyes spin from their base spot
 
-    int16_t left_eye_x = FACE_CENTER_X - PILL_EYE_SEP / 2;
-    int16_t right_eye_x = FACE_CENTER_X + PILL_EYE_SEP / 2;
-    int16_t eye_y = FACE_CENTER_Y + PILL_EYE_Y_OFFSET;
-
-    int16_t lx = left_eye_x + static_cast<int16_t>(cosf(angle) * spin_r);
-    int16_t ly = eye_y + static_cast<int16_t>(sinf(angle) * spin_r);
-    int16_t rx = right_eye_x + static_cast<int16_t>(cosf(angle + PI) * spin_r);
-    int16_t ry = eye_y + static_cast<int16_t>(sinf(angle + PI) * spin_r);
+    int16_t lx = FACE_CENTER_X + EYE_LEFT_OFFSET_X +
+                 static_cast<int16_t>(cosf(angle) * spin_r);
+    int16_t ly = FACE_CENTER_Y + EYE_LEFT_OFFSET_Y +
+                 static_cast<int16_t>(sinf(angle) * spin_r);
+    int16_t rx = FACE_CENTER_X + EYE_RIGHT_OFFSET_X +
+                 static_cast<int16_t>(cosf(angle + PI) * spin_r);
+    int16_t ry = FACE_CENTER_Y + EYE_RIGHT_OFFSET_Y +
+                 static_cast<int16_t>(sinf(angle + PI) * spin_r);
 
     // Slight squash while dizzy
     float squash = 0.85f + 0.15f * sinf(static_cast<float>(elapsed) * 0.005f);
-    int16_t squashed_h = static_cast<int16_t>(PILL_EYE_H * squash);
+    int16_t squashed_len = static_cast<int16_t>(EYE_LENGTH * squash);
 
-    left = makePose(lx, ly, PILL_EYE_W, squashed_h, 0.0f);
-    right = makePose(rx, ry, PILL_EYE_W, squashed_h, 0.0f);
+    left = makePose(lx, ly, EYE_LEFT_THICKNESS, squashed_len, 0.0f);
+    right = makePose(rx, ry, EYE_RIGHT_THICKNESS, squashed_len, 0.0f);
 }
 
 void FaceAnimation::computeLookLeft(EyePose& left, EyePose& right) {
-    int16_t eye_y = FACE_CENTER_Y + PILL_EYE_Y_OFFSET;
-    left = makePose(FACE_CENTER_X - PILL_EYE_SEP / 2 - 10, eye_y,
-                    PILL_EYE_W, PILL_EYE_H, 0.0f);
-    right = makePose(FACE_CENTER_X + PILL_EYE_SEP / 2 - 10, eye_y,
-                     PILL_EYE_W, PILL_EYE_H, 0.0f);
+    left = leftEye(-10, 0, 0.0f);
+    right = rightEye(-10, 0, 0.0f);
 }
 
 void FaceAnimation::computeLookRight(EyePose& left, EyePose& right) {
-    int16_t eye_y = FACE_CENTER_Y + PILL_EYE_Y_OFFSET;
-    left = makePose(FACE_CENTER_X - PILL_EYE_SEP / 2 + 10, eye_y,
-                    PILL_EYE_W, PILL_EYE_H, 0.0f);
-    right = makePose(FACE_CENTER_X + PILL_EYE_SEP / 2 + 10, eye_y,
-                     PILL_EYE_W, PILL_EYE_H, 0.0f);
+    left = leftEye(10, 0, 0.0f);
+    right = rightEye(10, 0, 0.0f);
 }
 
 void FaceAnimation::computeLookUp(EyePose& left, EyePose& right) {
-    int16_t eye_y = FACE_CENTER_Y + PILL_EYE_Y_OFFSET - 6;
-    left = makePose(FACE_CENTER_X - PILL_EYE_SEP / 2, eye_y,
-                    PILL_EYE_W, PILL_EYE_H, 0.0f);
-    right = makePose(FACE_CENTER_X + PILL_EYE_SEP / 2, eye_y,
-                     PILL_EYE_W, PILL_EYE_H, 0.0f);
+    left = leftEye(0, -6, 0.0f);
+    right = rightEye(0, -6, 0.0f);
 }
 
 void FaceAnimation::computeLookDown(EyePose& left, EyePose& right) {
-    int16_t eye_y = FACE_CENTER_Y + PILL_EYE_Y_OFFSET + 6;
-    left = makePose(FACE_CENTER_X - PILL_EYE_SEP / 2, eye_y,
-                    PILL_EYE_W, PILL_EYE_H, 0.0f);
-    right = makePose(FACE_CENTER_X + PILL_EYE_SEP / 2, eye_y,
-                     PILL_EYE_W, PILL_EYE_H, 0.0f);
+    left = leftEye(0, 6, 0.0f);
+    right = rightEye(0, 6, 0.0f);
 }
 
 void FaceAnimation::computeListening(EyePose& left, EyePose& right) {
     // Attentive eyes - fully open, focused forward
-    int16_t eye_y = FACE_CENTER_Y + PILL_EYE_Y_OFFSET;
-    left = makePose(FACE_CENTER_X - PILL_EYE_SEP / 2, eye_y,
-                    PILL_EYE_W, PILL_EYE_H, 0.0f);
-    right = makePose(FACE_CENTER_X + PILL_EYE_SEP / 2, eye_y,
-                     PILL_EYE_W, PILL_EYE_H, 0.0f);
+    left = leftEye(0, 0, 0.0f);
+    right = rightEye(0, 0, 0.0f);
 }
 
 void FaceAnimation::computeThinking(EyePose& left, EyePose& right) {
     // Focused eyes with subtle gaze movement
-    int16_t eye_y = FACE_CENTER_Y + PILL_EYE_Y_OFFSET + m_eye_offset_y;
-    left = makePose(FACE_CENTER_X - PILL_EYE_SEP / 2 + m_eye_offset_x, eye_y,
-                    PILL_EYE_W, PILL_EYE_H, 0.0f);
-    right = makePose(FACE_CENTER_X + PILL_EYE_SEP / 2 + m_eye_offset_x, eye_y,
-                     PILL_EYE_W, PILL_EYE_H, 0.0f);
+    left = leftEye(m_eye_offset_x, m_eye_offset_y, 0.0f);
+    right = rightEye(m_eye_offset_x, m_eye_offset_y, 0.0f);
 }
 
 void FaceAnimation::computeSpeaking(EyePose& left, EyePose& right) {
     // Expressive eyes, no mouth (never smile)
-    int16_t eye_y = FACE_CENTER_Y + PILL_EYE_Y_OFFSET;
-    left = makePose(FACE_CENTER_X - PILL_EYE_SEP / 2, eye_y,
-                    PILL_EYE_W, PILL_EYE_H, 0.0f);
-    right = makePose(FACE_CENTER_X + PILL_EYE_SEP / 2, eye_y,
-                     PILL_EYE_W, PILL_EYE_H, 0.0f);
+    left = leftEye(0, 0, 0.0f);
+    right = rightEye(0, 0, 0.0f);
 }
 
 void FaceAnimation::computeError(EyePose& left, EyePose& right) {
-    // Neutral but distinct - eyes narrowed slightly (horizontal slits)
-    int16_t eye_y = FACE_CENTER_Y + PILL_EYE_Y_OFFSET;
-    left = makePose(FACE_CENTER_X - PILL_EYE_SEP / 2, eye_y,
-                    PILL_EYE_W, PILL_EYE_H, 0.8f);
-    right = makePose(FACE_CENTER_X + PILL_EYE_SEP / 2, eye_y,
-                     PILL_EYE_W, PILL_EYE_H, 0.8f);
+    // Neutral but distinct - eyes narrowed slightly (slanted slits)
+    left = leftEye(0, 0, 0.8f);
+    right = rightEye(0, 0, 0.8f);
 }
 
 // ---------------------------------------------------------------------------
 // Drawing
 // ---------------------------------------------------------------------------
 
-void FaceAnimation::drawEye(const EyePose& eye) {
-    drawPillEye(eye.cx, eye.cy, eye.w, eye.h, eye.lid, 0, 0, true);
-}
-
-void FaceAnimation::drawListeningBars(const EyePose& reference, float amount) {
-    // Small vertical bars below the eyes; length grows with the transition
-    int16_t bar_len = static_cast<int16_t>(8.0f * amount);
-    if (bar_len < 1) return;
-
-    int16_t indicator_y = reference.cy + reference.h / 2 + 10;
-    m_display->drawLine(FACE_CENTER_X - 20, indicator_y,
-                        FACE_CENTER_X - 20, indicator_y + bar_len, COLOR_WHITE);
-    m_display->drawLine(FACE_CENTER_X + 20, indicator_y,
-                        FACE_CENTER_X + 20, indicator_y + bar_len, COLOR_WHITE);
-}
-
-void FaceAnimation::drawSpeakingWave(float amount) {
-    // Subtle audio wave indicator (vertical lines, not curved)
-    int16_t bar_len = static_cast<int16_t>(6.0f * amount);
-    if (bar_len < 1) return;
-
-    int16_t wave_y = FACE_CENTER_Y + 40;
-    for (int i = -8; i <= 8; i += 4) {
-        m_display->drawLine(FACE_CENTER_X + i, wave_y,
-                            FACE_CENTER_X + i, wave_y + bar_len, COLOR_WHITE);
-    }
+void FaceAnimation::drawFaceCircle() {
+    // Big white circle; radius > half the screen height so it bleeds off the
+    // top and bottom edges (Arduino_GFX clips the off-screen parts).
+    m_display->fillCircle(FACE_CENTER_X, FACE_CENTER_Y, FACE_CIRCLE_R, COLOR_WHITE);
 }
 
 /**
- * Draw a single pill eye with straight sides and semicircular caps.
+ * Draw one eye as a black capsule ("pill") tilted EYE_TILT_DEG from vertical.
  *
- * @param cx, cy   Center of the eye
- * @param w, h     Full pill width and height (when fully open)
- * @param lid      Lid amount 0.0 (fully open) to 1.0 (fully closed)
- * @param offset_x, offset_y  Additional offset applied to the eye center
- * @param open     If false, eye is drawn as a thin horizontal line (fully closed)
+ * @param eye  EyePose: center, w = open thickness, h = length, lid 0..1.
+ *             The lid closes the eye by narrowing its thickness down to
+ *             EYE_CLOSED_THICKNESS (a thin slanted line); the length stays.
  */
-void FaceAnimation::drawPillEye(int16_t cx, int16_t cy, int16_t w, int16_t h,
-                                float lid, int16_t offset_x, int16_t offset_y, bool open) {
-    int16_t x = cx + offset_x;
-    int16_t y = cy + offset_y;
+void FaceAnimation::drawEye(const EyePose& eye) {
+    float lid = eye.lid;
+    if (lid < 0.0f) lid = 0.0f;
+    if (lid > 1.0f) lid = 1.0f;
 
-    if (!open || lid >= 1.0f) {
-        // Fully closed: thin horizontal line (never curved like a smile)
-        m_display->drawLine(x - w / 2, y, x + w / 2, y, COLOR_WHITE);
-        return;
+    float thickness = eye.w * (1.0f - lid) + EYE_CLOSED_THICKNESS * lid;
+    float length = static_cast<float>(eye.h);
+    if (length < thickness) length = thickness;
+
+    // Capsule = disks of radius r swept along the eye's major axis.
+    // Axis points down-right: (sin tilt, cos tilt).
+    const float tilt = EYE_TILT_DEG * (PI / 180.0f);
+    const float ux = sinf(tilt);
+    const float uy = cosf(tilt);
+
+    int16_t radius = static_cast<int16_t>(thickness * 0.5f + 0.5f);
+    if (radius < 1) radius = 1;
+
+    float half_seg = (length - thickness) * 0.5f;
+    if (half_seg < 0.0f) half_seg = 0.0f;
+
+    // Stamp overlapping filled circles from one cap center to the other.
+    // Step <= radius/2 keeps the silhouette smooth; integer coordinates keep
+    // the monochrome outline crisp.
+    int16_t step = radius / 2;
+    if (step < 1) step = 1;
+
+    int16_t seg = static_cast<int16_t>(half_seg * 2.0f + 0.5f);
+    int16_t steps = (seg + step - 1) / step; // ceil(seg / step)
+    if (steps < 1) steps = 1;
+
+    for (int16_t i = 0; i <= steps; ++i) {
+        float t = static_cast<float>(i) / steps;       // 0 .. 1 along the axis
+        float along = -half_seg + half_seg * 2.0f * t; // centered on eye
+        int16_t px = static_cast<int16_t>(eye.cx + ux * along);
+        int16_t py = static_cast<int16_t>(eye.cy + uy * along);
+        m_display->fillCircle(px, py, radius, COLOR_BLACK);
     }
+}
 
-    if (lid <= 0.0f) {
-        // Fully open: full pill with straight sides and rounded caps.
-        // Radius = min(w,h)/2 -> semicircular caps on the SHORT axis:
-        // tall pill (h > w) gets rounded top/bottom, wide pill gets rounded ends.
-        int16_t r = (w < h) ? w / 2 : h / 2;
-        m_display->fillRoundRect(x - w / 2, y - h / 2, w, h, r, COLOR_WHITE);
-        return;
+void FaceAnimation::drawListeningBars(float amount) {
+    // Two short black bars growing downward in the white chin area
+    int16_t bar_len = static_cast<int16_t>(8.0f * amount);
+    if (bar_len < 1) return;
+
+    int16_t bar_y = FACE_CENTER_Y + 42;
+    for (int8_t side = -1; side <= 1; side += 2) {
+        int16_t x = FACE_CENTER_X + side * 14;
+        m_display->fillRect(x - 2, bar_y, 4, bar_len, COLOR_BLACK);
     }
+}
 
-    // Partially closed: flatten the pill vertically
-    // lid 0..1 -> height goes from h down to ~2px line
-    int16_t open_h = h;
-    int16_t closed_h = 2; // thin line thickness when closed
-    int16_t cur_h = open_h - static_cast<int16_t>((open_h - closed_h) * lid);
-    if (cur_h < 2) cur_h = 2;
+void FaceAnimation::drawSpeakingWave(float amount) {
+    // Small black equalizer ticks in the white chin area (straight bars,
+    // never a smile or a mouth curve)
+    static const int8_t bar_dx[5] = {-12, -6, 0, 6, 12};
+    static const int8_t bar_h[5] = {6, 8, 10, 8, 6};
 
-    // Keep the pill centered vertically as it flattens
-    int16_t top = y - cur_h / 2;
-
-    // Corner radius = half the SHORTER side, so caps stay semicircular
-    // (tall pill -> rounded top/bottom; flattened pill -> rounded ends)
-    int16_t cur_r = (w < cur_h) ? w / 2 : cur_h / 2;
-
-    m_display->fillRoundRect(x - w / 2, top, w, cur_h, cur_r, COLOR_WHITE);
+    int16_t bar_y = FACE_CENTER_Y + 42;
+    for (uint8_t i = 0; i < 5; ++i) {
+        int16_t bar_len = static_cast<int16_t>(bar_h[i] * amount + 0.5f);
+        if (bar_len < 1) continue;
+        m_display->fillRect(FACE_CENTER_X + bar_dx[i] - 2, bar_y,
+                            4, bar_len, COLOR_BLACK);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -450,6 +401,18 @@ float FaceAnimation::smoothstep(float t) {
     if (t < 0.0f) t = 0.0f;
     if (t > 1.0f) t = 1.0f;
     return t * t * (3.0f - 2.0f * t);
+}
+
+// Lid curve: close quickly (40% of duration), reopen slower (60%).
+// Returns 0 = fully open, 1 = fully closed; 0 once the duration has elapsed.
+float FaceAnimation::lidCurve(uint32_t elapsed, uint32_t duration) {
+    if (elapsed >= duration) return 0.0f;
+    uint32_t close_ms = (duration * 2) / 5;
+    uint32_t open_ms = duration - close_ms;
+    if (elapsed < close_ms) {
+        return smoothstep(static_cast<float>(elapsed) / close_ms);
+    }
+    return 1.0f - smoothstep(static_cast<float>(elapsed - close_ms) / open_ms);
 }
 
 float FaceAnimation::lerpFloat(float a, float b, float t) {

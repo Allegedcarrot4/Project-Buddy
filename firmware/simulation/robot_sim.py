@@ -3,10 +3,11 @@
 Pocket-Sized AI Companion Robot - Laptop Simulation
 ====================================================
 Simulates the Waveshare ESP32-S3-Touch-LCD-1.47 display on your laptop.
-Shows a 320x172 pixel rectangle (scaled up) with the tall pill-eye face animation.
-
-Based on the reference face design:
-- Two large TALL vertical pill eyes (rounded top/bottom, straight sides) that blink, wink, and go dizzy
+Shows a 320x172 pixel rectangle (scaled up) with the Grok Bot-style face:
+- One big white circle face on black, bleeding off the top & bottom edges
+- Two black slanted pill eyes cut out of the white circle (thicker left eye,
+  slimmer right eye, tilted like the Grok Bot app icon) that blink, wink,
+  and go dizzy; eyes look around when idle
 - Pure black (#000000) and white (#FFFFFF) only
 - Never smiles
 - Landscape orientation (320 wide x 172 tall)
@@ -32,14 +33,25 @@ SCALE = 3
 COLOR_BLACK = "#000000"
 COLOR_WHITE = "#FFFFFF"
 
-# Pill eye geometry - two large TALL vertical pills
-# Rounded top/bottom caps, straight sides, set far apart
+# Face geometry (logical 320x172 pixels)
+# Grok Bot app icon look: one big white circle face on black, with two black
+# slanted pill eyes cut out of it.
 FACE_CENTER_X = SCREEN_WIDTH // 2      # 160
 FACE_CENTER_Y = SCREEN_HEIGHT // 2     # 86
-PILL_EYE_W = 56                        # Pill eye width (narrow)
-PILL_EYE_H = 108                       # Pill eye height (tall)
-PILL_EYE_SEP = 170                     # Distance between eye centers
-PILL_EYE_Y_OFFSET = 0                  # Eyes vertically centered
+FACE_CIRCLE_R = 98                     # > half height: bleeds off top & bottom
+# Eyes: slanted 35 deg from vertical (top-left to bottom-right). The viewer's
+# left eye is thicker and sits at face-center height; the right eye is slimmer
+# and higher, the way the Grok Bot eyes sit.
+EYE_LEFT_OFFSET_X = -20
+EYE_LEFT_OFFSET_Y = 0
+EYE_RIGHT_OFFSET_X = 49
+EYE_RIGHT_OFFSET_Y = -31
+EYE_LEFT_THICKNESS = 35                # fully open thickness (minor axis)
+EYE_RIGHT_THICKNESS = 24
+EYE_LENGTH = 76                        # along the tilted axis (major axis)
+EYE_CLOSED_THICKNESS = 4               # lid fully closed: thin slanted line
+EYE_TILT_DEG = 35.0                    # from vertical
+EYE_TILT_RAD = math.radians(EYE_TILT_DEG)
 
 # Animation timing (ms)
 BLINK_DURATION_MS = 170
@@ -73,65 +85,40 @@ def lerp_pose(a, b, t):
     )
 
 
-def draw_pill(canvas, cx, cy, w, h, fill=COLOR_WHITE, outline=COLOR_WHITE):
-    """Draw a pill shape: straight sides with semicircular caps.
+def draw_capsule(canvas, cx, cy, thickness, length, fill=COLOR_BLACK,
+                 tilt=EYE_TILT_RAD):
+    """Draw a tilted pill ("capsule"): straight sides, semicircular caps.
 
-    A pill is a rectangle with semicircular caps on its SHORT axis:
-    - Tall pill (h > w): rounded top/bottom, straight left/right sides
-    - Wide pill (w > h): rounded left/right ends, straight top/bottom
+    The pill's major axis is tilted `tilt` radians from vertical
+    (0 = straight up/down; positive = top-left to bottom-right "\\").
 
-    tkinter doesn't have a native roundrect, so we draw:
-    - A rectangle for the middle (straight sides)
-    - Two ovals for the caps (rounded ends)
+    tkinter lines with round caps are already capsules, so a single
+    round-capped line from one cap center to the other is enough.
 
     Args:
         canvas: tkinter Canvas to draw on
         cx, cy: Center of the pill
-        w, h: Width and height of the pill
+        thickness: Full pill thickness (minor axis, diameter of the caps)
+        length: Full pill length along its tilted axis (including caps)
         fill: Fill color
-        outline: Outline color
+        tilt: Rotation from vertical in radians
     """
-    x0 = cx - w // 2
-    y0 = cy - h // 2
-    x1 = cx + w // 2
-    y1 = cy + h // 2
-
-    if h >= w:
-        # Vertical pill: caps on top and bottom (radius = w/2)
-        r = w // 2
-        canvas.create_rectangle(
-            x0, y0 + r, x1, y1 - r,
-            fill=fill, outline=fill
-        )
-        canvas.create_oval(
-            x0, y0, x1, y0 + 2 * r,
-            fill=fill, outline=outline
-        )
-        canvas.create_oval(
-            x0, y1 - 2 * r, x1, y1,
-            fill=fill, outline=outline
-        )
-    else:
-        # Wide/flattened pill: caps on left and right (radius = h/2)
-        r = h // 2
-        canvas.create_rectangle(
-            x0 + r, y0, x1 - r, y1,
-            fill=fill, outline=fill
-        )
-        canvas.create_oval(
-            x0, y0, x0 + 2 * r, y1,
-            fill=fill, outline=outline
-        )
-        canvas.create_oval(
-            x1 - 2 * r, y0, x1, y1,
-            fill=fill, outline=outline
-        )
+    ux, uy = math.sin(tilt), math.cos(tilt)   # axis points down-right
+    half = max(0.0, (length - thickness) / 2.0)  # center -> cap center
+    x0, y0 = cx - ux * half, cy - uy * half
+    x1, y1 = cx + ux * half, cy + uy * half
+    width = max(1, int(round(thickness)))
+    canvas.create_line(
+        x0, y0, x1, y1,
+        fill=fill, width=width, capstyle=tk.ROUND
+    )
 
 
 class RobotFace:
-    """Simulates the tall pill-eye face on the laptop screen.
+    """Simulates the Grok Bot-style face on the laptop screen.
 
-    Two large TALL vertical pill eyes:
+    One big white circle face (bleeding off the top & bottom of the screen)
+    with two black slanted pill eyes cut out of it:
     - They blink (single and double), wink, go dizzy
     - Eyes look around when idle
     - Pure black and white only. Never smiles.
@@ -164,14 +151,10 @@ class RobotFace:
         self.dizzy_start = 0
 
         # Expression-switch transition: poses to morph FROM and what was
-        # actually drawn on the last frame
-        base_y = (FACE_CENTER_Y + PILL_EYE_Y_OFFSET) * SCALE
-        resting_w = PILL_EYE_W * SCALE
-        resting_h = PILL_EYE_H * SCALE
-        self.drawn_l = ((FACE_CENTER_X - PILL_EYE_SEP // 2) * SCALE,
-                        base_y, resting_w, resting_h, 0.0)
-        self.drawn_r = ((FACE_CENTER_X + PILL_EYE_SEP // 2) * SCALE,
-                        base_y, resting_w, resting_h, 0.0)
+        # actually drawn on the last frame. A pose is
+        # (cx, cy, thickness, length, lid) in scaled canvas pixels.
+        self.drawn_l = self._rest_pose("L")
+        self.drawn_r = self._rest_pose("R")
         self.from_l = self.drawn_l
         self.from_r = self.drawn_r
         self.transition_start = 0.0
@@ -180,6 +163,21 @@ class RobotFace:
         self.from_speak_amt = 0.0
         self.drawn_listen_amt = 0.0
         self.drawn_speak_amt = 0.0
+
+    @staticmethod
+    def _rest_pose(side, dx=0, dy=0, lid=0.0):
+        """Resting pose of one eye ('L' or 'R'), shifted by (dx, dy) logical px."""
+        if side == "L":
+            ox, oy, thick = EYE_LEFT_OFFSET_X, EYE_LEFT_OFFSET_Y, EYE_LEFT_THICKNESS
+        else:
+            ox, oy, thick = EYE_RIGHT_OFFSET_X, EYE_RIGHT_OFFSET_Y, EYE_RIGHT_THICKNESS
+        return (
+            (FACE_CENTER_X + ox + dx) * SCALE,
+            (FACE_CENTER_Y + oy + dy) * SCALE,
+            thick * SCALE,
+            EYE_LENGTH * SCALE,
+            lid,
+        )
 
     def set_state(self, state):
         """Change the face animation state (morphs from the current pose)."""
@@ -277,117 +275,90 @@ class RobotFace:
 
         self.render()
 
-    def _draw_pill_eye(self, cx, cy, w, h, lid, open_eye=True):
-        """Draw a single pill eye with straight sides and semicircular caps.
+    def _draw_eye(self, cx, cy, w, h, lid):
+        """Draw one black slanted pill eye on the white face circle.
 
         Args:
-            cx, cy: Center of the eye
-            w, h: Full pill width and height
-            lid: Lid amount 0.0 (open) to 1.0 (closed)
-            open_eye: If False, draw as thin horizontal line (fully closed)
+            cx, cy: Center of the eye (canvas px)
+            w: Fully-open thickness (minor axis, shrinks on blink)
+            h: Length along the tilted major axis
+            lid: Lid amount 0.0 (open) to 1.0 (closed as a thin slanted line)
         """
-        if not open_eye or lid >= 1.0:
-            # Fully closed: thin horizontal line (never curved like a smile)
-            self.canvas.create_line(
-                cx - w // 2, cy, cx + w // 2, cy,
-                fill=COLOR_WHITE, width=2
-            )
-            return
-
-        if lid <= 0.0:
-            # Fully open: full pill (straight sides, semicircular caps)
-            draw_pill(self.canvas, cx, cy, w, h)
-            return
-
-        # Partially closed: flatten the pill vertically
-        open_h = h
-        closed_h = 2
-        cur_h = int(open_h - (open_h - closed_h) * lid)
-        if cur_h < 2:
-            cur_h = 2
-
-        # Draw flattened pill (straight sides, semicircular caps)
-        draw_pill(self.canvas, cx, cy, w, cur_h)
+        lid = max(0.0, min(1.0, lid))
+        closed = EYE_CLOSED_THICKNESS * SCALE
+        thickness = max(closed, w * (1.0 - lid) + closed * lid)
+        length = max(float(h), thickness)
+        draw_capsule(self.canvas, cx, cy, thickness, length, fill=COLOR_BLACK)
 
     def _compute_target(self, now):
         """Target eye poses for the current expression (no drawing).
 
-        Returns (left_pose, right_pose), each pose is (cx, cy, w, h, lid)
-        in scaled canvas pixels.
+        Returns (left_pose, right_pose), each pose is
+        (cx, cy, thickness, length, lid) in scaled canvas pixels.
         """
-        base_x = FACE_CENTER_X * SCALE
-        base_y = (FACE_CENTER_Y + PILL_EYE_Y_OFFSET) * SCALE
-        left_x = base_x - (PILL_EYE_SEP // 2) * SCALE
-        right_x = base_x + (PILL_EYE_SEP // 2) * SCALE
-        w = PILL_EYE_W * SCALE
-        h = PILL_EYE_H * SCALE
-        off_x = self.eye_offset_x * SCALE
-        off_y = self.eye_offset_y * SCALE
+        off_x = self.eye_offset_x
+        off_y = self.eye_offset_y
+
+        def left(dx=0, dy=0, lid=0.0):
+            return self._rest_pose("L", dx, dy, lid)
+
+        def right(dx=0, dy=0, lid=0.0):
+            return self._rest_pose("R", dx, dy, lid)
 
         if self.state == "IDLE":
             lid = self._blink_lid(now)
-            return ((left_x + off_x, base_y + off_y, w, h, lid),
-                    (right_x + off_x, base_y + off_y, w, h, lid))
+            return (left(off_x, off_y, lid), right(off_x, off_y, lid))
 
         if self.state == "BLINK":
-            # Both eyes fully closed (lid 1.0 draws as a thin line)
-            return ((left_x, base_y, w, h, 1.0),
-                    (right_x, base_y, w, h, 1.0))
+            # Both eyes fully closed (lid 1.0 draws as a thin slanted line)
+            return (left(lid=1.0), right(lid=1.0))
 
         if self.state == "WINK_LEFT":
-            lid = self._wink_lid(now)
-            return ((left_x, base_y, w, h, lid),
-                    (right_x, base_y, w, h, 0.0))
+            return (left(lid=self._wink_lid(now)), right())
 
         if self.state == "WINK_RIGHT":
-            lid = self._wink_lid(now)
-            return ((left_x, base_y, w, h, 0.0),
-                    (right_x, base_y, w, h, lid))
+            return (left(), right(lid=self._wink_lid(now)))
 
         if self.state == "DIZZY":
+            # Eyes orbit in opposite directions around their resting spots
             elapsed = now - self.dizzy_start
-            angle = elapsed * 0.013
-            spin_r = 6 * SCALE
-            lx = left_x + math.cos(angle) * spin_r
-            ly = base_y + math.sin(angle) * spin_r
-            rx = right_x + math.cos(angle + math.pi) * spin_r
-            ry = base_y + math.sin(angle + math.pi) * spin_r
+            angle = elapsed * 0.013  # radians per ms
+            spin_r = 8 * SCALE
+            ldx = math.cos(angle) * spin_r
+            ldy = math.sin(angle) * spin_r
+            rdx = math.cos(angle + math.pi) * spin_r
+            rdy = math.sin(angle + math.pi) * spin_r
             squash = 0.85 + 0.15 * math.sin(elapsed * 0.005)
-            squashed_h = int(h * squash)
-            return ((int(lx), int(ly), w, squashed_h, 0.0),
-                    (int(rx), int(ry), w, squashed_h, 0.0))
+            length = EYE_LENGTH * SCALE * squash
+            return (
+                (left()[0] + ldx, left()[1] + ldy, left()[2], length, 0.0),
+                (right()[0] + rdx, right()[1] + rdy, right()[2], length, 0.0),
+            )
 
         if self.state == "LOOK_LEFT":
-            dx = -10 * SCALE
-            return ((left_x + dx, base_y, w, h, 0.0),
-                    (right_x + dx, base_y, w, h, 0.0))
+            return (left(dx=-10), right(dx=-10))
 
         if self.state == "LOOK_RIGHT":
-            dx = 10 * SCALE
-            return ((left_x + dx, base_y, w, h, 0.0),
-                    (right_x + dx, base_y, w, h, 0.0))
+            return (left(dx=10), right(dx=10))
 
         if self.state == "LOOK_UP":
-            dy = -6 * SCALE
-            return ((left_x, base_y + dy, w, h, 0.0),
-                    (right_x, base_y + dy, w, h, 0.0))
+            return (left(dy=-6), right(dy=-6))
 
         if self.state == "LOOK_DOWN":
-            dy = 6 * SCALE
-            return ((left_x, base_y + dy, w, h, 0.0),
-                    (right_x, base_y + dy, w, h, 0.0))
+            return (left(dy=6), right(dy=6))
 
         # LISTENING / THINKING / SPEAKING: fully open, focused forward
-        # ERROR: eyes narrowed (horizontal slits, lid ~0.8)
+        # ERROR: eyes narrowed (thin slanted slits, lid ~0.8)
         lid = 0.8 if self.state == "ERROR" else 0.0
-        return ((left_x, base_y, w, h, lid),
-                (right_x, base_y, w, h, lid))
+        return (left(lid=lid), right(lid=lid))
 
     def render(self):
         """Draw the face, morphing from the previous expression.
 
-        No face border - clean black background, just the pill eyes.
-        Every expression switch eases position, size and lid over
+        Pure black background -> one big white circle face (bleeding off the
+        top & bottom) -> two black slanted pill eyes cut out of it -> black
+        audio indicators in the white chin area.
+        Every expression switch eases position, size/thickness and lid over
         TRANSITION_MS, and the indicators grow/shrink with it.
         """
         now = time.time() * 1000
@@ -421,10 +392,21 @@ class RobotFace:
             fill=COLOR_BLACK, outline=COLOR_BLACK
         )
 
-        self._draw_pill_eye(left[0], left[1], left[2], left[3], left[4])
-        self._draw_pill_eye(right[0], right[1], right[2], right[3], right[4])
+        # Big white face circle (extends past the top & bottom of the screen
+        # like the Grok Bot icon; tkinter clips it to the canvas)
+        cx = FACE_CENTER_X * SCALE
+        cy = FACE_CENTER_Y * SCALE
+        r = FACE_CIRCLE_R * SCALE
+        self.canvas.create_oval(
+            cx - r, cy - r, cx + r, cy + r,
+            fill=COLOR_WHITE, outline=COLOR_WHITE
+        )
+
+        # Black slanted pill eyes cut out of the white circle
+        self._draw_eye(left[0], left[1], left[2], left[3], left[4])
+        self._draw_eye(right[0], right[1], right[2], right[3], right[4])
         if listen_amt > 0.0:
-            self._draw_listening_bars(left, listen_amt)
+            self._draw_listening_bars(listen_amt)
         if speak_amt > 0.0:
             self._draw_speaking_wave(speak_amt)
 
@@ -432,35 +414,35 @@ class RobotFace:
         self.drawn_l, self.drawn_r = left, right
         self.drawn_listen_amt, self.drawn_speak_amt = listen_amt, speak_amt
 
-    def _draw_listening_bars(self, reference, amount):
-        """Small vertical bars below the eyes; length grows with the transition."""
+    def _draw_listening_bars(self, amount):
+        """Two short black bars growing downward in the white chin area."""
         bar_len = int(8 * SCALE * amount)
         if bar_len < 1:
             return
-        indicator_y = reference[1] + int(reference[3]) // 2 + 10 * SCALE
+        y0 = (FACE_CENTER_Y + 42) * SCALE
         x = FACE_CENTER_X * SCALE
-        self.canvas.create_line(
-            x - 20 * SCALE, indicator_y,
-            x - 20 * SCALE, indicator_y + bar_len,
-            fill=COLOR_WHITE, width=2
-        )
-        self.canvas.create_line(
-            x + 20 * SCALE, indicator_y,
-            x + 20 * SCALE, indicator_y + bar_len,
-            fill=COLOR_WHITE, width=2
-        )
+        for dx in (-14, 14):
+            self.canvas.create_line(
+                x + dx * SCALE, y0,
+                x + dx * SCALE, y0 + bar_len,
+                fill=COLOR_BLACK, width=4 * SCALE, capstyle=tk.ROUND
+            )
 
     def _draw_speaking_wave(self, amount):
-        """Subtle audio wave indicator (vertical lines, not curved)."""
-        bar_len = int(6 * SCALE * amount)
-        if bar_len < 1:
-            return
-        wave_y = FACE_CENTER_Y * SCALE + 40 * SCALE
-        for i in range(-8, 9, 4):
-            x = FACE_CENTER_X * SCALE + i * SCALE
+        """Small black equalizer ticks in the white chin area (straight bars,
+        never a smile or a mouth curve)."""
+        offsets = (-12, -6, 0, 6, 12)
+        heights = (6, 8, 10, 8, 6)
+        y0 = (FACE_CENTER_Y + 42) * SCALE
+        x = FACE_CENTER_X * SCALE
+        for dx, bh in zip(offsets, heights):
+            bar_len = int(bh * SCALE * amount)
+            if bar_len < 1:
+                continue
             self.canvas.create_line(
-                x, wave_y, x, wave_y + bar_len,
-                fill=COLOR_WHITE, width=2
+                x + dx * SCALE, y0,
+                x + dx * SCALE, y0 + bar_len,
+                fill=COLOR_BLACK, width=4 * SCALE, capstyle=tk.ROUND
             )
 
 
@@ -511,7 +493,7 @@ class RobotSimulation:
         # Instructions
         self.instructions = tk.Label(
             root,
-            text="Pure black and white only  |  Never smiles  |  Tall pill-eye face  |  Landscape 320x172",
+            text="Pure black and white only  |  Never smiles  |  White circle + black pill eyes  |  Landscape 320x172",
             bg=COLOR_BLACK,
             fg=COLOR_WHITE,
             font=("Arial", 9)

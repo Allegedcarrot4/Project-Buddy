@@ -5,8 +5,9 @@
 #include "display_manager.h"
 
 /**
- * FaceState - Animation states for the pill-eye face
- * Two large tall vertical pill eyes: blinking, winking, dizzy states.
+ * FaceState - Animation states for the Grok Bot-style face
+ * One big white circle face on black with two black slanted pill eyes:
+ * blinking, winking, dizzy states.
  * Pure black and white only. Never smiles.
  */
 enum class FaceState : uint8_t {
@@ -26,14 +27,19 @@ enum class FaceState : uint8_t {
 };
 
 /**
- * FaceAnimation - Renders and animates the tall pill-eye face
+ * FaceAnimation - Renders and animates the Grok Bot-style face
  * Strictly monochrome: black (#000000) and white (#FFFFFF) only
  * Never implements a smiling expression
- * Two tall vertical pill eyes (rounded top/bottom, straight sides)
+ *
+ * One large white circle (the face) bleeding slightly off the top and
+ * bottom of the 320x172 screen, with two black slanted pill eyes cut out
+ * of it: thicker left eye, slimmer right eye, both tilted "\" like the
+ * Grok Bot app icon.
  *
  * Every state computes an EyePose per eye; when the state changes the
- * poses are smoothly morphed (position, size and lid) over TRANSITION_MS
- * so expressions switch with an animation instead of a hard cut.
+ * poses are smoothly morphed (position, thickness and lid) over
+ * TRANSITION_MS so expressions switch with an animation instead of a
+ * hard cut.
  */
 class FaceAnimation {
 public:
@@ -50,11 +56,13 @@ public:
 private:
     /**
      * EyePose - everything about one eye that can be animated.
-     * lid: 0.0 = fully open, 1.0 = fully closed (drawn as a line).
+     * w: thickness of the pill (minor axis, shrinks to a line on blink)
+     * h: length of the pill along its tilted major axis
+     * lid: 0.0 = fully open, 1.0 = fully closed (drawn as a thin slanted line)
      */
     struct EyePose {
         int16_t cx, cy;  // eye center
-        int16_t w, h;    // full pill size
+        int16_t w, h;    // w = thickness (minor), h = length (major)
         float lid;       // 0 open .. 1 closed
     };
 
@@ -91,12 +99,23 @@ private:
     float m_drawn_listen_amt;      // listening bars amount drawn last frame
     float m_drawn_speak_amt;       // speaking wave amount drawn last frame
 
-    // Pill eye geometry - two large TALL vertical pills on the 320x172
-    // landscape display (rounded top/bottom, straight sides, set far apart)
-    static constexpr int16_t PILL_EYE_W = 56;    // Pill eye width (narrow)
-    static constexpr int16_t PILL_EYE_H = 108;   // Pill eye height (tall)
-    static constexpr int16_t PILL_EYE_SEP = 170; // Distance between eye centers
-    static constexpr int16_t PILL_EYE_Y_OFFSET = 0; // Eyes vertically centered
+    // Face geometry for the 320x172 landscape display
+    // White face circle: radius > half the screen height, so it bleeds off
+    // the top and bottom edges like the Grok Bot icon.
+    static constexpr int16_t FACE_CIRCLE_R = 98;
+    // Black pill eyes, slanted 35 deg from vertical (top-left to bottom-right).
+    // The viewer's left eye is thicker and sits at face-center height; the
+    // right eye is slimmer and higher, the way the Grok Bot eyes sit.
+    static constexpr int16_t EYE_LEFT_OFFSET_X = -20;   // from face center
+    static constexpr int16_t EYE_LEFT_OFFSET_Y = 0;
+    static constexpr int16_t EYE_RIGHT_OFFSET_X = 49;
+    static constexpr int16_t EYE_RIGHT_OFFSET_Y = -31;
+    static constexpr int16_t EYE_LEFT_THICKNESS = 35;   // fully open thickness
+    static constexpr int16_t EYE_RIGHT_THICKNESS = 24;
+    static constexpr int16_t EYE_LENGTH = 76;           // along tilted axis
+    static constexpr int16_t EYE_CLOSED_THICKNESS = 4;  // lid fully closed
+    static constexpr float EYE_TILT_DEG = 35.0f;        // from vertical
+
     static constexpr int16_t BLINK_DURATION_MS = 170;
     static constexpr int16_t BLINK_INTERVAL_MIN_MS = 1800;
     static constexpr int16_t BLINK_INTERVAL_MAX_MS = 6000;
@@ -121,15 +140,19 @@ private:
     void computeSpeaking(EyePose& left, EyePose& right);
     void computeError(EyePose& left, EyePose& right);
 
+    // Resting pose of each eye, shifted by (dx, dy) and given a lid value
+    static EyePose leftEye(int16_t dx, int16_t dy, float lid);
+    static EyePose rightEye(int16_t dx, int16_t dy, float lid);
+
     // Drawing helpers
+    void drawFaceCircle();
     void drawEye(const EyePose& eye);
-    void drawListeningBars(const EyePose& reference, float amount);
+    void drawListeningBars(float amount);
     void drawSpeakingWave(float amount);
-    void drawPillEye(int16_t cx, int16_t cy, int16_t w, int16_t h,
-                     float lid, int16_t offset_x, int16_t offset_y, bool open);
 
     // Math helpers
     static float smoothstep(float t);
+    static float lidCurve(uint32_t elapsed, uint32_t duration);
     static float lerpFloat(float a, float b, float t);
     static int16_t lerpInt(int16_t a, int16_t b, float t);
     static EyePose lerpPose(const EyePose& a, const EyePose& b, float t);
