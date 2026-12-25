@@ -3,6 +3,7 @@
 // Face geometry for 320x172 landscape display
 // One big upright white circle face (bleeds evenly off the top & bottom
 // edges) with two identical upright black pill eyes cut out of it.
+// No mouth anywhere: the face is only the circle and the two eyes.
 static constexpr int16_t FACE_CENTER_X = 160;  // Horizontal center
 static constexpr int16_t FACE_CENTER_Y = 86;   // Vertical center
 
@@ -23,10 +24,6 @@ FaceAnimation::FaceAnimation(DisplayManager* display)
     , m_dizzy_start_ms(0)
     , m_transition_start_ms(0)
     , m_transition_active(false)
-    , m_from_listen_amt(0.0f)
-    , m_from_speak_amt(0.0f)
-    , m_drawn_listen_amt(0.0f)
-    , m_drawn_speak_amt(0.0f)
 {
     // Seed random with a changing value
     randomSeed(analogRead(0));
@@ -75,8 +72,6 @@ void FaceAnimation::setState(FaceState state) {
     if (changed) {
         m_from_L = m_drawn_L;
         m_from_R = m_drawn_R;
-        m_from_listen_amt = m_drawn_listen_amt;
-        m_from_speak_amt = m_drawn_speak_amt;
         m_transition_start_ms = now;
         m_transition_active = true;
     }
@@ -162,28 +157,16 @@ void FaceAnimation::render() {
     EyePose left = lerpPose(m_from_L, target_l, t);
     EyePose right = lerpPose(m_from_R, target_r, t);
 
-    // Decorations grow in (and shrink out) on the same progress curve
-    float listen_amt = (m_current_state == FaceState::LISTENING) ? t : 0.0f;
-    float listen_out = m_from_listen_amt * (1.0f - t);
-    if (listen_out > listen_amt) listen_amt = listen_out;
-
-    float speak_amt = (m_current_state == FaceState::SPEAKING) ? t : 0.0f;
-    float speak_out = m_from_speak_amt * (1.0f - t);
-    if (speak_out > speak_amt) speak_amt = speak_out;
-
-    // Black screen -> white face circle -> black eyes cut out of it
+    // Black screen -> white face circle -> black eyes cut out of it.
+    // Nothing else is drawn: the face has no mouth in any state.
     m_display->clearScreen(COLOR_BLACK);
     drawFaceCircle();
     drawEye(left);
     drawEye(right);
-    if (listen_amt > 0.0f) drawListeningBars(listen_amt);
-    if (speak_amt > 0.0f) drawSpeakingWave(speak_amt);
 
     // Remember what is on screen for the next expression switch
     m_drawn_L = left;
     m_drawn_R = right;
-    m_drawn_listen_amt = listen_amt;
-    m_drawn_speak_amt = speak_amt;
 }
 
 // ---------------------------------------------------------------------------
@@ -296,7 +279,7 @@ void FaceAnimation::computeThinking(EyePose& left, EyePose& right) {
 }
 
 void FaceAnimation::computeSpeaking(EyePose& left, EyePose& right) {
-    // Expressive eyes, no mouth (never smile)
+    // Expressive eyes only - no mouth, never a smile
     left = leftEye(0, 0, 0.0f);
     right = rightEye(0, 0, 0.0f);
 }
@@ -364,33 +347,6 @@ void FaceAnimation::drawEye(const EyePose& eye) {
             px = static_cast<int16_t>(eye.cx + along);
         }
         m_display->fillCircle(px, py, radius, COLOR_BLACK);
-    }
-}
-
-void FaceAnimation::drawListeningBars(float amount) {
-    // Two short black bars growing downward in the white chin area
-    int16_t bar_len = static_cast<int16_t>(8.0f * amount);
-    if (bar_len < 1) return;
-
-    int16_t bar_y = FACE_CENTER_Y + 50;
-    for (int8_t side = -1; side <= 1; side += 2) {
-        int16_t x = FACE_CENTER_X + side * 14;
-        m_display->fillRect(x - 2, bar_y, 4, bar_len, COLOR_BLACK);
-    }
-}
-
-void FaceAnimation::drawSpeakingWave(float amount) {
-    // Small black equalizer ticks in the white chin area (straight bars,
-    // never a smile or a mouth curve)
-    static const int8_t bar_dx[5] = {-12, -6, 0, 6, 12};
-    static const int8_t bar_h[5] = {6, 8, 10, 8, 6};
-
-    int16_t bar_y = FACE_CENTER_Y + 50;
-    for (uint8_t i = 0; i < 5; ++i) {
-        int16_t bar_len = static_cast<int16_t>(bar_h[i] * amount + 0.5f);
-        if (bar_len < 1) continue;
-        m_display->fillRect(FACE_CENTER_X + bar_dx[i] - 2, bar_y,
-                            4, bar_len, COLOR_BLACK);
     }
 }
 

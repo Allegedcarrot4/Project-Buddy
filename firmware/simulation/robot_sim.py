@@ -7,9 +7,11 @@ Shows a 320x172 pixel rectangle (scaled up) with the white-circle face:
 - One big upright white circle face on black, bleeding evenly off the top &
   bottom edges
 - Two identical upright black pill eyes cut out of the white circle (straight,
-  level, symmetric) that blink, wink, and go dizzy; eyes look around when idle
+  level, symmetric; sized and spaced to the Grok Bot white-circle icon's
+  eye-to-face ratios) that blink, wink, and go dizzy; eyes look around when
+  idle
+- No mouth or other marks in any state - only the circle and the eyes
 - Pure black (#000000) and white (#FFFFFF) only
-- Never smiles
 - Landscape orientation (320 wide x 172 tall)
 
 Requirements: Python 3 with tkinter (built-in, no installation needed)
@@ -35,18 +37,21 @@ COLOR_WHITE = "#FFFFFF"
 
 # Face geometry (logical 320x172 pixels)
 # White circle face on black with two identical upright black pill eyes cut
-# out of it: straight, level, and symmetric about the center.
+# out of it: straight, level, and symmetric about the center. Eye size and
+# spacing follow the Grok Bot white-circle app icon's eye-to-face ratios
+# (R = face radius 98):
+#   height  56 ~= 0.57 R  (icon eyes: 0.55-0.57 R)
+#   width   22 ~= 0.22 R  (icon eyes: 0.18 R thin / 0.26 R thick; 22 is
+#                          their average, used for both straight eyes)
+#   spacing 52 ~= 0.53 R  (icon eye centers: 0.52-0.53 R)
+#   clear gap = spacing - width = 30 ~= 0.31 R (icon gap: 0.305-0.315 R)
 FACE_CENTER_X = SCREEN_WIDTH // 2      # 160
 FACE_CENTER_Y = SCREEN_HEIGHT // 2     # 86
 FACE_CIRCLE_R = 98                     # > half height: bleeds off top & bottom
-# Eye-to-face proportions taken from the Grok Bot white-circle app icon:
-#   height 76  ~= 0.78 R  (icon eyes: 0.77-0.79 R)
-#   width  30  ~= 0.31 R  (icon eyes: 0.25-0.36 R)
-#   spacing 64 ~= 0.65 R  (icon eye centers: 0.65 R apart)
-EYE_SEP = 64                           # center-to-center distance
-EYE_THICKNESS = 30                     # fully open width
-EYE_LENGTH = 76                        # fully open height
-EYE_CLOSED_HEIGHT = 5                  # lid fully closed: thin horizontal bar
+EYE_SEP = 52                           # center-to-center distance
+EYE_THICKNESS = 22                     # fully open width
+EYE_LENGTH = 56                        # fully open height
+EYE_CLOSED_HEIGHT = 4                  # lid fully closed: thin horizontal bar
 
 # Animation timing (ms)
 BLINK_DURATION_MS = 170
@@ -117,7 +122,8 @@ class RobotFace:
     of the screen) with two identical upright black pill eyes cut out of it:
     - They blink (single and double), wink, go dizzy
     - Eyes look around when idle
-    - Pure black and white only. Never smiles.
+    - No mouth or other marks in any state
+    - Pure black and white only
     """
 
     def __init__(self, canvas):
@@ -155,10 +161,6 @@ class RobotFace:
         self.from_r = self.drawn_r
         self.transition_start = 0.0
         self.transition_active = False
-        self.from_listen_amt = 0.0
-        self.from_speak_amt = 0.0
-        self.drawn_listen_amt = 0.0
-        self.drawn_speak_amt = 0.0
 
     @staticmethod
     def _rest_pose(side, dx=0, dy=0, lid=0.0):
@@ -191,8 +193,6 @@ class RobotFace:
         if changed:
             self.from_l = self.drawn_l
             self.from_r = self.drawn_r
-            self.from_listen_amt = self.drawn_listen_amt
-            self.from_speak_amt = self.drawn_speak_amt
             self.transition_start = now
             self.transition_active = True
         print(f"[FACE] State changed to: {state}")
@@ -226,13 +226,6 @@ class RobotFace:
         else:
             t = (elapsed - WINK_DURATION_MS * 0.4) / (WINK_DURATION_MS * 0.6)
             return 1.0 - smoothstep(t)
-
-    def _dizzy_offset(self, now):
-        """Compute spinning offset for dizzy eyes."""
-        elapsed = now - self.dizzy_start
-        angle = elapsed * 0.013  # radians per ms
-        spin_r = 6
-        return math.cos(angle) * spin_r, math.sin(angle) * spin_r
 
     def update(self):
         """Update animation state (blinking, eye movement, winking, dizzy)."""
@@ -352,9 +345,9 @@ class RobotFace:
 
         Pure black background -> one big upright white circle face (bleeding
         evenly off the top & bottom) -> two black upright pill eyes cut out of
-        it -> black audio indicators in the white chin area.
+        it. Nothing else is drawn: the face has no mouth in any state.
         Every expression switch eases position, size and lid over
-        TRANSITION_MS, and the indicators grow/shrink with it.
+        TRANSITION_MS.
         """
         now = time.time() * 1000
         target_l, target_r = self._compute_target(now)
@@ -372,12 +365,6 @@ class RobotFace:
         # Morph between the previous expression and the new one
         left = lerp_pose(self.from_l, target_l, t)
         right = lerp_pose(self.from_r, target_r, t)
-
-        # Decorations grow in (and shrink out) on the same progress curve
-        listen_amt = t if self.state == "LISTENING" else 0.0
-        listen_amt = max(listen_amt, self.from_listen_amt * (1.0 - t))
-        speak_amt = t if self.state == "SPEAKING" else 0.0
-        speak_amt = max(speak_amt, self.from_speak_amt * (1.0 - t))
 
         self.canvas.delete("all")
 
@@ -400,45 +387,9 @@ class RobotFace:
         # Black upright pill eyes cut out of the white circle
         self._draw_eye(left[0], left[1], left[2], left[3], left[4])
         self._draw_eye(right[0], right[1], right[2], right[3], right[4])
-        if listen_amt > 0.0:
-            self._draw_listening_bars(listen_amt)
-        if speak_amt > 0.0:
-            self._draw_speaking_wave(speak_amt)
 
         # Remember what is on screen for the next expression switch
         self.drawn_l, self.drawn_r = left, right
-        self.drawn_listen_amt, self.drawn_speak_amt = listen_amt, speak_amt
-
-    def _draw_listening_bars(self, amount):
-        """Two short black bars growing downward in the white chin area."""
-        bar_len = int(8 * SCALE * amount)
-        if bar_len < 1:
-            return
-        y0 = (FACE_CENTER_Y + 50) * SCALE
-        x = FACE_CENTER_X * SCALE
-        for dx in (-14, 14):
-            self.canvas.create_line(
-                x + dx * SCALE, y0,
-                x + dx * SCALE, y0 + bar_len,
-                fill=COLOR_BLACK, width=4 * SCALE, capstyle=tk.ROUND
-            )
-
-    def _draw_speaking_wave(self, amount):
-        """Small black equalizer ticks in the white chin area (straight bars,
-        never a smile or a mouth curve)."""
-        offsets = (-12, -6, 0, 6, 12)
-        heights = (6, 8, 10, 8, 6)
-        y0 = (FACE_CENTER_Y + 50) * SCALE
-        x = FACE_CENTER_X * SCALE
-        for dx, bh in zip(offsets, heights):
-            bar_len = int(bh * SCALE * amount)
-            if bar_len < 1:
-                continue
-            self.canvas.create_line(
-                x + dx * SCALE, y0,
-                x + dx * SCALE, y0 + bar_len,
-                fill=COLOR_BLACK, width=4 * SCALE, capstyle=tk.ROUND
-            )
 
 
 class RobotSimulation:
@@ -488,7 +439,7 @@ class RobotSimulation:
         # Instructions
         self.instructions = tk.Label(
             root,
-            text="Pure black and white only  |  Never smiles  |  White circle + black pill eyes  |  Landscape 320x172",
+            text="Pure black and white only  |  No mouth  |  White circle + black eyes  |  Landscape 320x172",
             bg=COLOR_BLACK,
             fg=COLOR_WHITE,
             font=("Arial", 9)

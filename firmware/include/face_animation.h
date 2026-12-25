@@ -8,7 +8,7 @@
  * FaceState - Animation states for the white-circle face
  * One big white circle face on black with two upright black pill eyes:
  * blinking, winking, dizzy states.
- * Pure black and white only. Never smiles.
+ * Pure black and white only. No mouth in any state, never smiles.
  */
 enum class FaceState : uint8_t {
     IDLE,          // Normal idle with blinking and looking around
@@ -29,11 +29,12 @@ enum class FaceState : uint8_t {
 /**
  * FaceAnimation - Renders and animates the white-circle face
  * Strictly monochrome: black (#000000) and white (#FFFFFF) only
- * Never implements a smiling expression
+ * No mouth in any state - the face is only the white circle and two eyes
  *
  * One large upright white circle (the face) bleeding slightly off the top
  * and bottom of the 320x172 screen, with two identical upright black pill
- * eyes cut out of it: straight, level, and symmetric about the center.
+ * eyes cut out of it: straight, level, symmetric, and sized/spaced with the
+ * Grok Bot white-circle icon's eye-to-face ratios.
  *
  * Every state computes an EyePose per eye; when the state changes the
  * poses are smoothly morphed (position, size and lid) over
@@ -94,25 +95,23 @@ private:
     EyePose m_drawn_L, m_drawn_R;  // poses actually drawn on the last frame
     uint32_t m_transition_start_ms;
     bool m_transition_active;
-    float m_from_listen_amt;       // listening bars amount at switch time
-    float m_from_speak_amt;        // speaking wave amount at switch time
-    float m_drawn_listen_amt;      // listening bars amount drawn last frame
-    float m_drawn_speak_amt;       // speaking wave amount drawn last frame
 
     // Face geometry for the 320x172 landscape display
     // White face circle: radius > half the screen height, so it bleeds off
     // the top and bottom edges evenly.
     static constexpr int16_t FACE_CIRCLE_R = 98;
     // Two identical upright black pill eyes cut out of the circle: straight,
-    // level, and symmetric about the face center, but sized with the Grok Bot
-    // app icon's eye-to-face ratio:
-    //   height 76  ~= 0.78 R  (icon eyes: 0.77-0.79 R)
-    //   width  30  ~= 0.31 R  (icon eyes: 0.25-0.36 R)
-    //   spacing 64 ~= 0.65 R  (icon eye centers: 0.65 R apart)
-    static constexpr int16_t EYE_SEP = 64;               // center-to-center
-    static constexpr int16_t EYE_THICKNESS = 30;         // fully open width
-    static constexpr int16_t EYE_LENGTH = 76;            // fully open height
-    static constexpr int16_t EYE_CLOSED_HEIGHT = 5;      // lid fully closed
+    // level, and symmetric about the face center, sized and spaced with the
+    // Grok Bot white-circle app icon's eye-to-face ratios (R = face radius):
+    //   height  56 ~= 0.57 R  (icon eyes: 0.55-0.57 R)
+    //   width   22 ~= 0.22 R  (icon eyes: 0.18 R thin / 0.26 R thick; 22 is
+    //                          their average, used for both straight eyes)
+    //   spacing 52 ~= 0.53 R  (icon eye centers: 0.52-0.53 R)
+    //   clear gap = spacing - width = 30 ~= 0.31 R (icon gap: 0.305-0.315 R)
+    static constexpr int16_t EYE_SEP = 52;               // center-to-center
+    static constexpr int16_t EYE_THICKNESS = 22;         // fully open width
+    static constexpr int16_t EYE_LENGTH = 56;            // fully open height
+    static constexpr int16_t EYE_CLOSED_HEIGHT = 4;      // lid fully closed
 
     static constexpr int16_t BLINK_DURATION_MS = 170;
     static constexpr int16_t BLINK_INTERVAL_MIN_MS = 1800;
@@ -145,8 +144,6 @@ private:
     // Drawing helpers
     void drawFaceCircle();
     void drawEye(const EyePose& eye);
-    void drawListeningBars(float amount);
-    void drawSpeakingWave(float amount);
 
     // Math helpers
     static float smoothstep(float t);
