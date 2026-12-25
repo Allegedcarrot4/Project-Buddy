@@ -103,12 +103,16 @@ private:
     // White face circle: radius > half the screen height, so it bleeds off
     // the top and bottom edges evenly.
     static constexpr int16_t FACE_CIRCLE_R = 98;
-    // Two identical upright black pill eyes: straight, level, and symmetric
-    // about the face center (matching the original tall-pill proportions).
-    static constexpr int16_t EYE_SEP = 96;               // center-to-center
-    static constexpr int16_t EYE_THICKNESS = 56;         // fully open width
-    static constexpr int16_t EYE_LENGTH = 108;           // fully open height
-    static constexpr int16_t EYE_CLOSED_HEIGHT = 6;      // lid fully closed
+    // Two identical upright black pill eyes cut out of the circle: straight,
+    // level, and symmetric about the face center, but sized with the Grok Bot
+    // app icon's eye-to-face ratio:
+    //   height 76  ~= 0.78 R  (icon eyes: 0.77-0.79 R)
+    //   width  30  ~= 0.31 R  (icon eyes: 0.25-0.36 R)
+    //   spacing 64 ~= 0.65 R  (icon eye centers: 0.65 R apart)
+    static constexpr int16_t EYE_SEP = 64;               // center-to-center
+    static constexpr int16_t EYE_THICKNESS = 30;         // fully open width
+    static constexpr int16_t EYE_LENGTH = 76;            // fully open height
+    static constexpr int16_t EYE_CLOSED_HEIGHT = 5;      // lid fully closed
 
     static constexpr int16_t BLINK_DURATION_MS = 170;
     static constexpr int16_t BLINK_INTERVAL_MIN_MS = 1800;

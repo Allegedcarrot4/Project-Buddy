@@ -39,10 +39,14 @@ COLOR_WHITE = "#FFFFFF"
 FACE_CENTER_X = SCREEN_WIDTH // 2      # 160
 FACE_CENTER_Y = SCREEN_HEIGHT // 2     # 86
 FACE_CIRCLE_R = 98                     # > half height: bleeds off top & bottom
-EYE_SEP = 96                           # center-to-center distance
-EYE_THICKNESS = 56                     # fully open width
-EYE_LENGTH = 108                       # fully open height
-EYE_CLOSED_HEIGHT = 6                  # lid fully closed: thin horizontal bar
+# Eye-to-face proportions taken from the Grok Bot white-circle app icon:
+#   height 76  ~= 0.78 R  (icon eyes: 0.77-0.79 R)
+#   width  30  ~= 0.31 R  (icon eyes: 0.25-0.36 R)
+#   spacing 64 ~= 0.65 R  (icon eye centers: 0.65 R apart)
+EYE_SEP = 64                           # center-to-center distance
+EYE_THICKNESS = 30                     # fully open width
+EYE_LENGTH = 76                        # fully open height
+EYE_CLOSED_HEIGHT = 5                  # lid fully closed: thin horizontal bar
 
 # Animation timing (ms)
 BLINK_DURATION_MS = 170
@@ -410,7 +414,7 @@ class RobotFace:
         bar_len = int(8 * SCALE * amount)
         if bar_len < 1:
             return
-        y0 = (FACE_CENTER_Y + 60) * SCALE
+        y0 = (FACE_CENTER_Y + 50) * SCALE
         x = FACE_CENTER_X * SCALE
         for dx in (-14, 14):
             self.canvas.create_line(
@@ -424,7 +428,7 @@ class RobotFace:
         never a smile or a mouth curve)."""
         offsets = (-12, -6, 0, 6, 12)
         heights = (6, 8, 10, 8, 6)
-        y0 = (FACE_CENTER_Y + 60) * SCALE
+        y0 = (FACE_CENTER_Y + 50) * SCALE
         x = FACE_CENTER_X * SCALE
         for dx, bh in zip(offsets, heights):
             bar_len = int(bh * SCALE * amount)

@@ -372,7 +372,7 @@ void FaceAnimation::drawListeningBars(float amount) {
     int16_t bar_len = static_cast<int16_t>(8.0f * amount);
     if (bar_len < 1) return;
 
-    int16_t bar_y = FACE_CENTER_Y + 60;
+    int16_t bar_y = FACE_CENTER_Y + 50;
     for (int8_t side = -1; side <= 1; side += 2) {
         int16_t x = FACE_CENTER_X + side * 14;
         m_display->fillRect(x - 2, bar_y, 4, bar_len, COLOR_BLACK);
@@ -385,7 +385,7 @@ void FaceAnimation::drawSpeakingWave(float amount) {
     static const int8_t bar_dx[5] = {-12, -6, 0, 6, 12};
     static const int8_t bar_h[5] = {6, 8, 10, 8, 6};
 
-    int16_t bar_y = FACE_CENTER_Y + 60;
+    int16_t bar_y = FACE_CENTER_Y + 50;
     for (uint8_t i = 0; i < 5; ++i) {
         int16_t bar_len = static_cast<int16_t>(bar_h[i] * amount + 0.5f);
         if (bar_len < 1) continue;
