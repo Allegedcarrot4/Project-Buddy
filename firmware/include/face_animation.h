@@ -5,8 +5,8 @@
 #include "display_manager.h"
 
 /**
- * FaceState - Animation states for the Grok Bot-style face
- * One big white circle face on black with two black slanted pill eyes:
+ * FaceState - Animation states for the white-circle face
+ * One big white circle face on black with two upright black pill eyes:
  * blinking, winking, dizzy states.
  * Pure black and white only. Never smiles.
  */
@@ -27,17 +27,16 @@ enum class FaceState : uint8_t {
 };
 
 /**
- * FaceAnimation - Renders and animates the Grok Bot-style face
+ * FaceAnimation - Renders and animates the white-circle face
  * Strictly monochrome: black (#000000) and white (#FFFFFF) only
  * Never implements a smiling expression
  *
- * One large white circle (the face) bleeding slightly off the top and
- * bottom of the 320x172 screen, with two black slanted pill eyes cut out
- * of it: thicker left eye, slimmer right eye, both tilted "\" like the
- * Grok Bot app icon.
+ * One large upright white circle (the face) bleeding slightly off the top
+ * and bottom of the 320x172 screen, with two identical upright black pill
+ * eyes cut out of it: straight, level, and symmetric about the center.
  *
  * Every state computes an EyePose per eye; when the state changes the
- * poses are smoothly morphed (position, thickness and lid) over
+ * poses are smoothly morphed (position, size and lid) over
  * TRANSITION_MS so expressions switch with an animation instead of a
  * hard cut.
  */
@@ -56,13 +55,14 @@ public:
 private:
     /**
      * EyePose - everything about one eye that can be animated.
-     * w: thickness of the pill (minor axis, shrinks to a line on blink)
-     * h: length of the pill along its tilted major axis
-     * lid: 0.0 = fully open, 1.0 = fully closed (drawn as a thin slanted line)
+     * w: width of the upright pill
+     * h: height of the upright pill (slightly squashed while dizzy)
+     * lid: 0.0 = fully open, 1.0 = fully closed (flattened into a thin
+     *      horizontal bar EYE_CLOSED_HEIGHT tall)
      */
     struct EyePose {
         int16_t cx, cy;  // eye center
-        int16_t w, h;    // w = thickness (minor), h = length (major)
+        int16_t w, h;    // w = width, h = height of the upright pill
         float lid;       // 0 open .. 1 closed
     };
 
@@ -101,20 +101,14 @@ private:
 
     // Face geometry for the 320x172 landscape display
     // White face circle: radius > half the screen height, so it bleeds off
-    // the top and bottom edges like the Grok Bot icon.
+    // the top and bottom edges evenly.
     static constexpr int16_t FACE_CIRCLE_R = 98;
-    // Black pill eyes, slanted 35 deg from vertical (top-left to bottom-right).
-    // The viewer's left eye is thicker and sits at face-center height; the
-    // right eye is slimmer and higher, the way the Grok Bot eyes sit.
-    static constexpr int16_t EYE_LEFT_OFFSET_X = -20;   // from face center
-    static constexpr int16_t EYE_LEFT_OFFSET_Y = 0;
-    static constexpr int16_t EYE_RIGHT_OFFSET_X = 49;
-    static constexpr int16_t EYE_RIGHT_OFFSET_Y = -31;
-    static constexpr int16_t EYE_LEFT_THICKNESS = 35;   // fully open thickness
-    static constexpr int16_t EYE_RIGHT_THICKNESS = 24;
-    static constexpr int16_t EYE_LENGTH = 76;           // along tilted axis
-    static constexpr int16_t EYE_CLOSED_THICKNESS = 4;  // lid fully closed
-    static constexpr float EYE_TILT_DEG = 35.0f;        // from vertical
+    // Two identical upright black pill eyes: straight, level, and symmetric
+    // about the face center (matching the original tall-pill proportions).
+    static constexpr int16_t EYE_SEP = 96;               // center-to-center
+    static constexpr int16_t EYE_THICKNESS = 56;         // fully open width
+    static constexpr int16_t EYE_LENGTH = 108;           // fully open height
+    static constexpr int16_t EYE_CLOSED_HEIGHT = 6;      // lid fully closed
 
     static constexpr int16_t BLINK_DURATION_MS = 170;
     static constexpr int16_t BLINK_INTERVAL_MIN_MS = 1800;

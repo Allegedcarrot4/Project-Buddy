@@ -3,11 +3,11 @@
 Pocket-Sized AI Companion Robot - Laptop Simulation
 ====================================================
 Simulates the Waveshare ESP32-S3-Touch-LCD-1.47 display on your laptop.
-Shows a 320x172 pixel rectangle (scaled up) with the Grok Bot-style face:
-- One big white circle face on black, bleeding off the top & bottom edges
-- Two black slanted pill eyes cut out of the white circle (thicker left eye,
-  slimmer right eye, tilted like the Grok Bot app icon) that blink, wink,
-  and go dizzy; eyes look around when idle
+Shows a 320x172 pixel rectangle (scaled up) with the white-circle face:
+- One big upright white circle face on black, bleeding evenly off the top &
+  bottom edges
+- Two identical upright black pill eyes cut out of the white circle (straight,
+  level, symmetric) that blink, wink, and go dizzy; eyes look around when idle
 - Pure black (#000000) and white (#FFFFFF) only
 - Never smiles
 - Landscape orientation (320 wide x 172 tall)
@@ -34,24 +34,15 @@ COLOR_BLACK = "#000000"
 COLOR_WHITE = "#FFFFFF"
 
 # Face geometry (logical 320x172 pixels)
-# Grok Bot app icon look: one big white circle face on black, with two black
-# slanted pill eyes cut out of it.
+# White circle face on black with two identical upright black pill eyes cut
+# out of it: straight, level, and symmetric about the center.
 FACE_CENTER_X = SCREEN_WIDTH // 2      # 160
 FACE_CENTER_Y = SCREEN_HEIGHT // 2     # 86
 FACE_CIRCLE_R = 98                     # > half height: bleeds off top & bottom
-# Eyes: slanted 35 deg from vertical (top-left to bottom-right). The viewer's
-# left eye is thicker and sits at face-center height; the right eye is slimmer
-# and higher, the way the Grok Bot eyes sit.
-EYE_LEFT_OFFSET_X = -20
-EYE_LEFT_OFFSET_Y = 0
-EYE_RIGHT_OFFSET_X = 49
-EYE_RIGHT_OFFSET_Y = -31
-EYE_LEFT_THICKNESS = 35                # fully open thickness (minor axis)
-EYE_RIGHT_THICKNESS = 24
-EYE_LENGTH = 76                        # along the tilted axis (major axis)
-EYE_CLOSED_THICKNESS = 4               # lid fully closed: thin slanted line
-EYE_TILT_DEG = 35.0                    # from vertical
-EYE_TILT_RAD = math.radians(EYE_TILT_DEG)
+EYE_SEP = 96                           # center-to-center distance
+EYE_THICKNESS = 56                     # fully open width
+EYE_LENGTH = 108                       # fully open height
+EYE_CLOSED_HEIGHT = 6                  # lid fully closed: thin horizontal bar
 
 # Animation timing (ms)
 BLINK_DURATION_MS = 170
@@ -85,29 +76,30 @@ def lerp_pose(a, b, t):
     )
 
 
-def draw_capsule(canvas, cx, cy, thickness, length, fill=COLOR_BLACK,
-                 tilt=EYE_TILT_RAD):
-    """Draw a tilted pill ("capsule"): straight sides, semicircular caps.
+def draw_pill(canvas, cx, cy, w, h, fill=COLOR_BLACK):
+    """Draw an upright pill: straight sides with semicircular caps.
 
-    The pill's major axis is tilted `tilt` radians from vertical
-    (0 = straight up/down; positive = top-left to bottom-right "\\").
-
-    tkinter lines with round caps are already capsules, so a single
-    round-capped line from one cap center to the other is enough.
+    tkinter lines with round caps are already pills, so a single round-capped
+    line along the pill's longer axis is enough:
+    - Tall pill (h >= w): vertical line of diameter w
+    - Flat pill (h < w): horizontal line of diameter h (closed / squint eye)
 
     Args:
         canvas: tkinter Canvas to draw on
         cx, cy: Center of the pill
-        thickness: Full pill thickness (minor axis, diameter of the caps)
-        length: Full pill length along its tilted axis (including caps)
+        w, h: Full width and height of the pill
         fill: Fill color
-        tilt: Rotation from vertical in radians
     """
-    ux, uy = math.sin(tilt), math.cos(tilt)   # axis points down-right
-    half = max(0.0, (length - thickness) / 2.0)  # center -> cap center
-    x0, y0 = cx - ux * half, cy - uy * half
-    x1, y1 = cx + ux * half, cy + uy * half
-    width = max(1, int(round(thickness)))
+    if h >= w:
+        half = (h - w) / 2.0          # center -> cap center, vertical
+        x0, y0 = cx, cy - half
+        x1, y1 = cx, cy + half
+        width = max(1, int(round(w)))
+    else:
+        half = (w - h) / 2.0          # center -> cap center, horizontal
+        x0, y0 = cx - half, cy
+        x1, y1 = cx + half, cy
+        width = max(1, int(round(h)))
     canvas.create_line(
         x0, y0, x1, y1,
         fill=fill, width=width, capstyle=tk.ROUND
@@ -115,10 +107,10 @@ def draw_capsule(canvas, cx, cy, thickness, length, fill=COLOR_BLACK,
 
 
 class RobotFace:
-    """Simulates the Grok Bot-style face on the laptop screen.
+    """Simulates the white-circle face on the laptop screen.
 
-    One big white circle face (bleeding off the top & bottom of the screen)
-    with two black slanted pill eyes cut out of it:
+    One big upright white circle face (bleeding evenly off the top & bottom
+    of the screen) with two identical upright black pill eyes cut out of it:
     - They blink (single and double), wink, go dizzy
     - Eyes look around when idle
     - Pure black and white only. Never smiles.
@@ -152,7 +144,7 @@ class RobotFace:
 
         # Expression-switch transition: poses to morph FROM and what was
         # actually drawn on the last frame. A pose is
-        # (cx, cy, thickness, length, lid) in scaled canvas pixels.
+        # (cx, cy, width, height, lid) in scaled canvas pixels.
         self.drawn_l = self._rest_pose("L")
         self.drawn_r = self._rest_pose("R")
         self.from_l = self.drawn_l
@@ -166,15 +158,15 @@ class RobotFace:
 
     @staticmethod
     def _rest_pose(side, dx=0, dy=0, lid=0.0):
-        """Resting pose of one eye ('L' or 'R'), shifted by (dx, dy) logical px."""
-        if side == "L":
-            ox, oy, thick = EYE_LEFT_OFFSET_X, EYE_LEFT_OFFSET_Y, EYE_LEFT_THICKNESS
-        else:
-            ox, oy, thick = EYE_RIGHT_OFFSET_X, EYE_RIGHT_OFFSET_Y, EYE_RIGHT_THICKNESS
+        """Resting pose of one eye ('L' or 'R'), shifted by (dx, dy) logical px.
+
+        Both eyes are identical and level; 'L' sits left of center, 'R' right.
+        """
+        sign = -1 if side == "L" else 1
         return (
-            (FACE_CENTER_X + ox + dx) * SCALE,
-            (FACE_CENTER_Y + oy + dy) * SCALE,
-            thick * SCALE,
+            (FACE_CENTER_X + sign * EYE_SEP // 2 + dx) * SCALE,
+            (FACE_CENTER_Y + dy) * SCALE,
+            EYE_THICKNESS * SCALE,
             EYE_LENGTH * SCALE,
             lid,
         )
@@ -276,25 +268,24 @@ class RobotFace:
         self.render()
 
     def _draw_eye(self, cx, cy, w, h, lid):
-        """Draw one black slanted pill eye on the white face circle.
+        """Draw one upright black pill eye on the white face circle.
 
         Args:
             cx, cy: Center of the eye (canvas px)
-            w: Fully-open thickness (minor axis, shrinks on blink)
-            h: Length along the tilted major axis
-            lid: Lid amount 0.0 (open) to 1.0 (closed as a thin slanted line)
+            w: Width of the pill
+            h: Open height of the pill
+            lid: Lid amount 0.0 (open) to 1.0 (closed as a thin horizontal bar)
         """
         lid = max(0.0, min(1.0, lid))
-        closed = EYE_CLOSED_THICKNESS * SCALE
-        thickness = max(closed, w * (1.0 - lid) + closed * lid)
-        length = max(float(h), thickness)
-        draw_capsule(self.canvas, cx, cy, thickness, length, fill=COLOR_BLACK)
+        closed = EYE_CLOSED_HEIGHT * SCALE
+        height = max(closed, h * (1.0 - lid) + closed * lid)
+        draw_pill(self.canvas, cx, cy, float(w), height, fill=COLOR_BLACK)
 
     def _compute_target(self, now):
         """Target eye poses for the current expression (no drawing).
 
         Returns (left_pose, right_pose), each pose is
-        (cx, cy, thickness, length, lid) in scaled canvas pixels.
+        (cx, cy, width, height, lid) in scaled canvas pixels.
         """
         off_x = self.eye_offset_x
         off_y = self.eye_offset_y
@@ -310,7 +301,7 @@ class RobotFace:
             return (left(off_x, off_y, lid), right(off_x, off_y, lid))
 
         if self.state == "BLINK":
-            # Both eyes fully closed (lid 1.0 draws as a thin slanted line)
+            # Both eyes fully closed (lid 1.0 draws as a thin horizontal bar)
             return (left(lid=1.0), right(lid=1.0))
 
         if self.state == "WINK_LEFT":
@@ -348,17 +339,17 @@ class RobotFace:
             return (left(dy=6), right(dy=6))
 
         # LISTENING / THINKING / SPEAKING: fully open, focused forward
-        # ERROR: eyes narrowed (thin slanted slits, lid ~0.8)
+        # ERROR: eyes narrowed into short horizontal slits (lid ~0.8)
         lid = 0.8 if self.state == "ERROR" else 0.0
         return (left(lid=lid), right(lid=lid))
 
     def render(self):
         """Draw the face, morphing from the previous expression.
 
-        Pure black background -> one big white circle face (bleeding off the
-        top & bottom) -> two black slanted pill eyes cut out of it -> black
-        audio indicators in the white chin area.
-        Every expression switch eases position, size/thickness and lid over
+        Pure black background -> one big upright white circle face (bleeding
+        evenly off the top & bottom) -> two black upright pill eyes cut out of
+        it -> black audio indicators in the white chin area.
+        Every expression switch eases position, size and lid over
         TRANSITION_MS, and the indicators grow/shrink with it.
         """
         now = time.time() * 1000
@@ -392,8 +383,8 @@ class RobotFace:
             fill=COLOR_BLACK, outline=COLOR_BLACK
         )
 
-        # Big white face circle (extends past the top & bottom of the screen
-        # like the Grok Bot icon; tkinter clips it to the canvas)
+        # Big upright white face circle (extends past the top & bottom of the
+        # screen evenly; tkinter clips it to the canvas)
         cx = FACE_CENTER_X * SCALE
         cy = FACE_CENTER_Y * SCALE
         r = FACE_CIRCLE_R * SCALE
@@ -402,7 +393,7 @@ class RobotFace:
             fill=COLOR_WHITE, outline=COLOR_WHITE
         )
 
-        # Black slanted pill eyes cut out of the white circle
+        # Black upright pill eyes cut out of the white circle
         self._draw_eye(left[0], left[1], left[2], left[3], left[4])
         self._draw_eye(right[0], right[1], right[2], right[3], right[4])
         if listen_amt > 0.0:
@@ -419,7 +410,7 @@ class RobotFace:
         bar_len = int(8 * SCALE * amount)
         if bar_len < 1:
             return
-        y0 = (FACE_CENTER_Y + 42) * SCALE
+        y0 = (FACE_CENTER_Y + 60) * SCALE
         x = FACE_CENTER_X * SCALE
         for dx in (-14, 14):
             self.canvas.create_line(
@@ -433,7 +424,7 @@ class RobotFace:
         never a smile or a mouth curve)."""
         offsets = (-12, -6, 0, 6, 12)
         heights = (6, 8, 10, 8, 6)
-        y0 = (FACE_CENTER_Y + 42) * SCALE
+        y0 = (FACE_CENTER_Y + 60) * SCALE
         x = FACE_CENTER_X * SCALE
         for dx, bh in zip(offsets, heights):
             bar_len = int(bh * SCALE * amount)
