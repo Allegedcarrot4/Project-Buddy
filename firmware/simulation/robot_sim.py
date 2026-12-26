@@ -10,6 +10,10 @@ Shows a 320x172 pixel rectangle (scaled up) with the white-circle face:
   level, symmetric; sized and spaced to the Grok Bot white-circle icon's
   eye-to-face ratios) that blink, wink, and go dizzy; eyes look around when
   idle
+- Seamless state switching: every switch morphs the eyes (position, size,
+  lid) out of the pose currently on screen with an ease-in-out curve, even
+  when it interrupts a running transition; idle gaze glides between random
+  look targets and the dizzy spin ramps in smoothly
 - No mouth or other marks in any state - only the circle and the eyes
 - Pure black (#000000) and white (#FFFFFF) only
 - Landscape orientation (320 wide x 172 tall)
@@ -47,7 +51,7 @@ COLOR_WHITE = "#FFFFFF"
 #   clear gap = spacing - width = 30 ~= 0.31 R (icon gap: 0.305-0.315 R)
 FACE_CENTER_X = SCREEN_WIDTH // 2      # 160
 FACE_CENTER_Y = SCREEN_HEIGHT // 2     # 86
-FACE_CIRCLE_R = 98                     # > half height: bleeds off top & bottom
+FACE_CIRCLE_R = 70                     # fits entirely within screen (16px margin top/bottom)
 EYE_SEP = 52                           # center-to-center distance
 EYE_THICKNESS = 22                     # fully open width
 EYE_LENGTH = 56                        # fully open height
@@ -60,13 +64,28 @@ BLINK_INTERVAL_MAX_MS = 6000
 WINK_DURATION_MS = 1100
 DIZZY_DURATION_MS = 3000
 LOOK_INTERVAL_MS = 3000
-TRANSITION_MS = 260  # expression switch duration
+TRANSITION_MS = 260       # expression switch morph duration
+GAZE_MOVE_MS = 420        # idle gaze glide to a new random look target
+DIZZY_SPIN_RAMP_MS = 360  # dizzy orbit spin-up (radius eases 0 -> full)
+
+# Subtle state motion (angular frequency in rad/ms)
+LISTEN_WAVE_FREQ = 0.003927   # listening eye height pulse, ~1.6 s cycle
+THINK_DRIFT_X_FREQ = 0.0021   # thinking gaze drift (x)
+THINK_DRIFT_Y_FREQ = 0.0029   # thinking gaze drift (y)
+SPEAK_BOB_FREQ = 0.011        # speaking eye bob, ~0.57 s cycle
 
 
 def smoothstep(t):
     """Smoothstep interpolation: t*t*(3-2t)"""
     t = max(0.0, min(1.0, t))
     return t * t * (3.0 - 2.0 * t)
+
+
+def ease_in_out(t):
+    """Quintic ease-in-out (smootherstep): zero velocity and acceleration at
+    both ends, so morphs start and settle without a perceptible jerk."""
+    t = max(0.0, min(1.0, t))
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 
 
 def lerp(a, b, t):
@@ -139,11 +158,18 @@ class RobotFace:
         self.last_blink = time.time() * 1000
         self.blink_interval = random.uniform(BLINK_INTERVAL_MIN_MS, BLINK_INTERVAL_MAX_MS)
 
-        # Look state
-        self.eye_offset_x = 0
-        self.eye_offset_y = 0
+        # State timing (start of the current state, drives state motion)
+        self.state_start = time.time() * 1000
+
+        # Look timing
         self.last_look = time.time() * 1000
         self.look_interval = LOOK_INTERVAL_MS
+
+        # Idle gaze offset, eased from (from) to (to) over GAZE_MOVE_MS so
+        # the eyes glide to a new random look target instead of teleporting
+        self.gaze_from = (0, 0)
+        self.gaze_to = (0, 0)
+        self.gaze_start = 0.0
 
         # Wink state
         self.wink_start = 0
@@ -163,22 +189,28 @@ class RobotFace:
         self.transition_active = False
 
     @staticmethod
-    def _rest_pose(side, dx=0, dy=0, lid=0.0):
+    def _rest_pose(side, dx=0, dy=0, lid=0.0, height=EYE_LENGTH):
         """Resting pose of one eye ('L' or 'R'), shifted by (dx, dy) logical px.
 
         Both eyes are identical and level; 'L' sits left of center, 'R' right.
+        Height defaults to the fully open EYE_LENGTH.
         """
         sign = -1 if side == "L" else 1
         return (
             (FACE_CENTER_X + sign * EYE_SEP // 2 + dx) * SCALE,
             (FACE_CENTER_Y + dy) * SCALE,
             EYE_THICKNESS * SCALE,
-            EYE_LENGTH * SCALE,
+            height * SCALE,
             lid,
         )
 
     def set_state(self, state):
-        """Change the face animation state (morphs from the current pose)."""
+        """Change the face animation state.
+
+        The switch is seamless: the pose currently on screen is snapshotted
+        and morphed to the new state's pose, even if it interrupts a running
+        transition.
+        """
         now = time.time() * 1000
         changed = state != self.state
         self.state = state
@@ -189,13 +221,46 @@ class RobotFace:
             self.dizzy_start = now
 
         # Snapshot what is on screen so the new expression morphs out of
-        # the old one instead of cutting to it
+        # the old one instead of cutting to it. Because the snapshot is the
+        # pose drawn on the last frame, a switch that interrupts a running
+        # transition simply continues from wherever the eyes are right now.
         if changed:
+            self.state_start = now
             self.from_l = self.drawn_l
             self.from_r = self.drawn_r
             self.transition_start = now
             self.transition_active = True
+
+            # Idle gaze only exists in IDLE: start centered so the eyes ease
+            # out of rest instead of inheriting a stale offset
+            self.gaze_from = (0, 0)
+            self.gaze_to = (0, 0)
+            self.gaze_start = now
+
+            if state == "IDLE":
+                # Give a freshly entered IDLE a quiet moment before the first
+                # blink / random glance, and let the entry morph settle first
+                self.last_blink = now
+                self.blink_phase = 0
+                self.last_look = now
+                self.look_interval = LOOK_INTERVAL_MS
         print(f"[FACE] State changed to: {state}")
+
+    def _gaze_offset(self, now):
+        """Current eased idle gaze offset (dx, dy) in logical px.
+
+        Glides from gaze_from to gaze_to over GAZE_MOVE_MS with an
+        ease-in-out curve so idle look-around never jumps.
+        """
+        elapsed = now - self.gaze_start
+        if elapsed >= GAZE_MOVE_MS:
+            t = 1.0
+        else:
+            t = ease_in_out(elapsed / GAZE_MOVE_MS)
+        return (
+            int(round(lerp(self.gaze_from[0], self.gaze_to[0], t))),
+            int(round(lerp(self.gaze_from[1], self.gaze_to[1], t))),
+        )
 
     def _random_blink_interval(self):
         return random.uniform(BLINK_INTERVAL_MIN_MS, BLINK_INTERVAL_MAX_MS)
@@ -252,15 +317,15 @@ class RobotFace:
                 self.blink_phase = now
 
         # ---- Idle look-around ----
+        # Pick a new random gaze target; the eyes glide toward it over
+        # GAZE_MOVE_MS (see _gaze_offset) instead of jumping there
         if self.state == "IDLE":
             if now - self.last_look >= self.look_interval:
                 self.last_look = now
-                self.eye_offset_x = random.randint(-8, 8)
-                self.eye_offset_y = random.randint(-4, 4)
+                self.gaze_from = self._gaze_offset(now)
+                self.gaze_to = (random.randint(-8, 8), random.randint(-4, 4))
+                self.gaze_start = now
                 self.look_interval = LOOK_INTERVAL_MS + random.randint(-1000, 1000)
-        elif self.state not in ("LOOK_LEFT", "LOOK_RIGHT", "LOOK_UP", "LOOK_DOWN"):
-            self.eye_offset_x = 0
-            self.eye_offset_y = 0
 
         self.render()
 
@@ -284,18 +349,16 @@ class RobotFace:
         Returns (left_pose, right_pose), each pose is
         (cx, cy, width, height, lid) in scaled canvas pixels.
         """
-        off_x = self.eye_offset_x
-        off_y = self.eye_offset_y
+        def left(dx=0, dy=0, lid=0.0, height=EYE_LENGTH):
+            return self._rest_pose("L", dx, dy, lid, height)
 
-        def left(dx=0, dy=0, lid=0.0):
-            return self._rest_pose("L", dx, dy, lid)
-
-        def right(dx=0, dy=0, lid=0.0):
-            return self._rest_pose("R", dx, dy, lid)
+        def right(dx=0, dy=0, lid=0.0, height=EYE_LENGTH):
+            return self._rest_pose("R", dx, dy, lid, height)
 
         if self.state == "IDLE":
+            gx, gy = self._gaze_offset(now)
             lid = self._blink_lid(now)
-            return (left(off_x, off_y, lid), right(off_x, off_y, lid))
+            return (left(gx, gy, lid), right(gx, gy, lid))
 
         if self.state == "BLINK":
             # Both eyes fully closed (lid 1.0 draws as a thin horizontal bar)
@@ -308,15 +371,19 @@ class RobotFace:
             return (left(), right(lid=self._wink_lid(now)))
 
         if self.state == "DIZZY":
-            # Eyes orbit in opposite directions around their resting spots
+            # Eyes orbit in opposite directions around their resting spots.
+            # The orbit radius (and squash) ramp in smoothly from zero so
+            # entering DIZZY accelerates out of the resting pose instead of
+            # snapping sideways into the spin.
             elapsed = now - self.dizzy_start
+            ramp = ease_in_out(min(1.0, elapsed / DIZZY_SPIN_RAMP_MS))
             angle = elapsed * 0.013  # radians per ms
-            spin_r = 8 * SCALE
+            spin_r = 8 * SCALE * ramp
             ldx = math.cos(angle) * spin_r
             ldy = math.sin(angle) * spin_r
             rdx = math.cos(angle + math.pi) * spin_r
             rdy = math.sin(angle + math.pi) * spin_r
-            squash = 0.85 + 0.15 * math.sin(elapsed * 0.005)
+            squash = 1.0 - 0.15 * ramp * (0.5 - 0.5 * math.cos(elapsed * 0.006))
             length = EYE_LENGTH * SCALE * squash
             return (
                 (left()[0] + ldx, left()[1] + ldy, left()[2], length, 0.0),
@@ -335,10 +402,35 @@ class RobotFace:
         if self.state == "LOOK_DOWN":
             return (left(dy=6), right(dy=6))
 
-        # LISTENING / THINKING / SPEAKING: fully open, focused forward
-        # ERROR: eyes narrowed into short horizontal slits (lid ~0.8)
-        lid = 0.8 if self.state == "ERROR" else 0.0
-        return (left(lid=lid), right(lid=lid))
+        if self.state == "ERROR":
+            # Eyes narrowed into short horizontal slits (lid ~0.8)
+            return (left(lid=0.8), right(lid=0.8))
+
+        elapsed = now - self.state_start
+
+        if self.state == "LISTENING":
+            # Attentive eyes: both identical eyes gently widen and relax
+            # (~1.6 s cycle) so LISTENING reads as alive and visibly
+            # different from the other states. No mouth.
+            wave = 0.5 - 0.5 * math.cos(elapsed * LISTEN_WAVE_FREQ)
+            height = EYE_LENGTH + int(round(4.0 * wave))
+            return (left(height=height), right(height=height))
+
+        if self.state == "THINKING":
+            # Thinking gaze: both eyes glance up-left and drift there
+            # slowly, like pondering. Both eyes stay identical and level.
+            dx = int(round(-3.0 + 2.0 * math.sin(elapsed * THINK_DRIFT_X_FREQ)))
+            dy = int(round(-5.0 + 1.5 * math.sin(elapsed * THINK_DRIFT_Y_FREQ)))
+            return (left(dx=dx, dy=dy), right(dx=dx, dy=dy))
+
+        if self.state == "SPEAKING":
+            # Speaking: both eyes bob together in a gentle talk rhythm
+            # (~0.57 s cycle) - eyes only, no mouth, never a smile.
+            dy = int(round(2.0 * math.sin(elapsed * SPEAK_BOB_FREQ)))
+            return (left(dy=dy), right(dy=dy))
+
+        # Unknown state: both eyes open and focused forward
+        return (left(), right())
 
     def render(self):
         """Draw the face, morphing from the previous expression.
@@ -352,7 +444,10 @@ class RobotFace:
         now = time.time() * 1000
         target_l, target_r = self._compute_target(now)
 
-        # Transition progress: 0 at the moment of the switch, 1 when settled
+        # Transition progress: 0 at the moment of the switch, 1 when settled.
+        # ease_in_out has zero velocity and acceleration at both ends, so the
+        # morph blends out of the old motion and into the new one without a
+        # visible start/stop jerk.
         t = 1.0
         if self.transition_active:
             elapsed = now - self.transition_start
@@ -360,7 +455,7 @@ class RobotFace:
                 self.transition_active = False
                 t = 1.0
             else:
-                t = smoothstep(elapsed / TRANSITION_MS)
+                t = ease_in_out(elapsed / TRANSITION_MS)
 
         # Morph between the previous expression and the new one
         left = lerp_pose(self.from_l, target_l, t)
@@ -374,8 +469,7 @@ class RobotFace:
             fill=COLOR_BLACK, outline=COLOR_BLACK
         )
 
-        # Big upright white face circle (extends past the top & bottom of the
-        # screen evenly; tkinter clips it to the canvas)
+        # White face circle, centered and fully inside the screen
         cx = FACE_CENTER_X * SCALE
         cy = FACE_CENTER_Y * SCALE
         r = FACE_CIRCLE_R * SCALE

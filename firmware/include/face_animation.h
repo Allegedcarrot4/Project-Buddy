@@ -36,10 +36,15 @@ enum class FaceState : uint8_t {
  * eyes cut out of it: straight, level, symmetric, and sized/spaced with the
  * Grok Bot white-circle icon's eye-to-face ratios.
  *
- * Every state computes an EyePose per eye; when the state changes the
- * poses are smoothly morphed (position, size and lid) over
- * TRANSITION_MS so expressions switch with an animation instead of a
- * hard cut.
+ * Every state computes an EyePose per eye. Switching states is seamless:
+ *  - The switch snapshots the pose that is actually on screen and morphs
+ *    from it to the new target over TRANSITION_MS with an ease-in-out
+ *    curve (zero velocity at both ends), so there is never a jump - even
+ *    when a switch interrupts a running transition.
+ *  - States whose targets move on their own (DIZZY orbit, blinks, winks,
+ *    idle gaze, listening/thinking/speaking motion) are blended the same
+ *    way, and their motion ramps in smoothly.
+ *  - Idle gaze glides to each new random look target instead of jumping.
  */
 class FaceAnimation {
 public:
@@ -71,6 +76,9 @@ private:
     FaceState m_current_state;
     FaceState m_previous_state;
 
+    // State timing (start of the current state, drives state motion)
+    uint32_t m_state_start_ms;
+
     // Blink timing
     uint32_t m_last_blink_ms;
     uint32_t m_blink_interval_ms;
@@ -80,8 +88,14 @@ private:
     // Look timing
     uint32_t m_last_look_ms;
     uint32_t m_look_interval_ms;
-    int16_t m_eye_offset_x;
-    int16_t m_eye_offset_y;
+
+    // Idle gaze offset, eased from (from) to (to) over GAZE_MOVE_MS so the
+    // eyes glide to a new random look target instead of teleporting
+    float m_gaze_from_x;
+    float m_gaze_from_y;
+    float m_gaze_to_x;
+    float m_gaze_to_y;
+    uint32_t m_gaze_start_ms;
 
     // Wink timing
     uint32_t m_wink_start_ms;
@@ -99,7 +113,7 @@ private:
     // Face geometry for the 320x172 landscape display
     // White face circle: radius > half the screen height, so it bleeds off
     // the top and bottom edges evenly.
-    static constexpr int16_t FACE_CIRCLE_R = 98;
+    static constexpr int16_t FACE_CIRCLE_R = 70;
     // Two identical upright black pill eyes cut out of the circle: straight,
     // level, and symmetric about the face center, sized and spaced with the
     // Grok Bot white-circle app icon's eye-to-face ratios (R = face radius):
@@ -119,7 +133,9 @@ private:
     static constexpr int16_t WINK_DURATION_MS = 1100;
     static constexpr int16_t DIZZY_DURATION_MS = 3000;
     static constexpr int16_t LOOK_INTERVAL_MS = 3000;
-    static constexpr int16_t TRANSITION_MS = 260;  // expression switch duration
+    static constexpr int16_t TRANSITION_MS = 260;      // expression switch duration
+    static constexpr int16_t GAZE_MOVE_MS = 420;       // idle gaze glide duration
+    static constexpr int16_t DIZZY_SPIN_RAMP_MS = 360; // dizzy orbit spin-up
 
     // Target pose for the current state (no drawing, no side effects)
     void computeTarget(EyePose& left, EyePose& right);
@@ -147,11 +163,18 @@ private:
 
     // Math helpers
     static float smoothstep(float t);
+    static float easeInOut(float t);
     static float lidCurve(uint32_t elapsed, uint32_t duration);
     static float lerpFloat(float a, float b, float t);
     static int16_t lerpInt(int16_t a, int16_t b, float t);
+    static int16_t roundToInt(float v);
     static EyePose lerpPose(const EyePose& a, const EyePose& b, float t);
     static EyePose makePose(int16_t cx, int16_t cy, int16_t w, int16_t h, float lid);
+
+    // Current eased idle gaze offset
+    float gazeProgress(uint32_t now) const;
+    int16_t currentGazeX(uint32_t now) const;
+    int16_t currentGazeY(uint32_t now) const;
 
     uint32_t randomBlinkInterval();
 };

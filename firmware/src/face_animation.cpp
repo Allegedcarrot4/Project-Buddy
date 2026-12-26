@@ -11,14 +11,18 @@ FaceAnimation::FaceAnimation(DisplayManager* display)
     : m_display(display)
     , m_current_state(FaceState::IDLE)
     , m_previous_state(FaceState::IDLE)
+    , m_state_start_ms(0)
     , m_last_blink_ms(0)
     , m_blink_interval_ms(0)
     , m_blink_double(false)
     , m_blink_phase_ms(0)
     , m_last_look_ms(0)
     , m_look_interval_ms(LOOK_INTERVAL_MS)
-    , m_eye_offset_x(0)
-    , m_eye_offset_y(0)
+    , m_gaze_from_x(0.0f)
+    , m_gaze_from_y(0.0f)
+    , m_gaze_to_x(0.0f)
+    , m_gaze_to_y(0.0f)
+    , m_gaze_start_ms(0)
     , m_wink_start_ms(0)
     , m_wink_side(0)
     , m_dizzy_start_ms(0)
@@ -27,9 +31,11 @@ FaceAnimation::FaceAnimation(DisplayManager* display)
 {
     // Seed random with a changing value
     randomSeed(analogRead(0));
-    // Schedule first blink
+    // Schedule first blink and first idle glance
     m_blink_interval_ms = randomBlinkInterval();
     m_last_blink_ms = millis();
+    m_last_look_ms = m_last_blink_ms;
+    m_state_start_ms = m_last_blink_ms;
 
     // Resting pose: both eyes fully open. Used as the morph source for the
     // very first expression switch so nothing pops into place.
@@ -68,12 +74,30 @@ void FaceAnimation::setState(FaceState state) {
     }
 
     // Snapshot what is currently on screen so the new expression morphs
-    // out of the old one instead of cutting to it.
+    // out of the old one instead of cutting to it. Because the snapshot is
+    // the pose drawn on the last frame, a switch that interrupts a running
+    // transition simply continues from wherever the eyes are right now.
     if (changed) {
+        m_state_start_ms = now;
         m_from_L = m_drawn_L;
         m_from_R = m_drawn_R;
         m_transition_start_ms = now;
         m_transition_active = true;
+
+        // Idle gaze only exists in IDLE: start centered so the eyes ease
+        // out of rest instead of inheriting a stale offset.
+        m_gaze_from_x = m_gaze_to_x = 0.0f;
+        m_gaze_from_y = m_gaze_to_y = 0.0f;
+        m_gaze_start_ms = now;
+
+        if (state == FaceState::IDLE) {
+            // Give a freshly entered IDLE a quiet moment before the first
+            // blink / random glance, and let the entry morph settle first.
+            m_last_blink_ms = now;
+            m_blink_phase_ms = 0;
+            m_last_look_ms = now;
+            m_look_interval_ms = LOOK_INTERVAL_MS;
+        }
     }
 }
 
@@ -115,20 +139,18 @@ void FaceAnimation::update() {
     }
 
     // ---- Idle look-around ----
+    // Pick a new random gaze target; the eyes glide toward it over
+    // GAZE_MOVE_MS (see currentGazeX/Y) instead of jumping there.
     if (m_current_state == FaceState::IDLE) {
         if (now - m_last_look_ms >= m_look_interval_ms) {
             m_last_look_ms = now;
-            m_eye_offset_x = random(-8, 9);
-            m_eye_offset_y = random(-4, 5);
+            m_gaze_from_x = lerpFloat(m_gaze_from_x, m_gaze_to_x, gazeProgress(now));
+            m_gaze_from_y = lerpFloat(m_gaze_from_y, m_gaze_to_y, gazeProgress(now));
+            m_gaze_to_x = static_cast<float>(random(-8, 9));
+            m_gaze_to_y = static_cast<float>(random(-4, 5));
+            m_gaze_start_ms = now;
             m_look_interval_ms = LOOK_INTERVAL_MS + random(-1000, 1000);
         }
-    } else if (m_current_state != FaceState::LOOK_LEFT &&
-               m_current_state != FaceState::LOOK_RIGHT &&
-               m_current_state != FaceState::LOOK_UP &&
-               m_current_state != FaceState::LOOK_DOWN) {
-        // Reset eye offset when not in a look state
-        m_eye_offset_x = 0;
-        m_eye_offset_y = 0;
     }
 
     render();
@@ -141,7 +163,10 @@ void FaceAnimation::render() {
     EyePose target_l, target_r;
     computeTarget(target_l, target_r);
 
-    // Transition progress: 0 at the moment of the switch, 1 when settled
+    // Transition progress: 0 at the moment of the switch, 1 when settled.
+    // easeInOut has zero velocity AND zero acceleration at both ends, so the
+    // morph blends out of the old motion and into the new one without a
+    // visible start/stop jerk.
     float t = 1.0f;
     if (m_transition_active) {
         uint32_t elapsed = now - m_transition_start_ms;
@@ -149,7 +174,7 @@ void FaceAnimation::render() {
             m_transition_active = false;
             t = 1.0f;
         } else {
-            t = smoothstep(static_cast<float>(elapsed) / TRANSITION_MS);
+            t = easeInOut(static_cast<float>(elapsed) / TRANSITION_MS);
         }
     }
 
@@ -200,8 +225,10 @@ void FaceAnimation::computeIdle(EyePose& left, EyePose& right) {
         lid = lidCurve(now - m_blink_phase_ms, BLINK_DURATION_MS);
     }
 
-    left = leftEye(m_eye_offset_x, m_eye_offset_y, lid);
-    right = rightEye(m_eye_offset_x, m_eye_offset_y, lid);
+    int16_t gx = currentGazeX(now);
+    int16_t gy = currentGazeY(now);
+    left = leftEye(gx, gy, lid);
+    right = rightEye(gx, gy, lid);
 }
 
 void FaceAnimation::computeBlink(EyePose& left, EyePose& right) {
@@ -226,21 +253,27 @@ void FaceAnimation::computeWinkRight(EyePose& left, EyePose& right) {
 
 void FaceAnimation::computeDizzy(EyePose& left, EyePose& right) {
     uint32_t elapsed = millis() - m_dizzy_start_ms;
+    float e = static_cast<float>(elapsed);
+
+    // Spin radius ramps up from 0 so the orbit starts at the resting pose
+    // and accelerates smoothly (no sudden sideways snap into the spin).
+    float ramp = 1.0f;
+    if (elapsed < DIZZY_SPIN_RAMP_MS) {
+        ramp = easeInOut(e / DIZZY_SPIN_RAMP_MS);
+    }
 
     // Eyes spin in opposite directions around their resting spots
-    float angle = static_cast<float>(elapsed) * 0.013f; // radians per ms
-    const int16_t spin_r = 8; // how far the eyes spin from their base spot
+    float angle = e * 0.013f; // radians per ms
+    const float spin_r = 8.0f * ramp; // how far the eyes orbit from base
 
-    int16_t lx = FACE_CENTER_X - EYE_SEP / 2 +
-                 static_cast<int16_t>(cosf(angle) * spin_r);
-    int16_t ly = FACE_CENTER_Y + static_cast<int16_t>(sinf(angle) * spin_r);
-    int16_t rx = FACE_CENTER_X + EYE_SEP / 2 +
-                 static_cast<int16_t>(cosf(angle + PI) * spin_r);
-    int16_t ry = FACE_CENTER_Y + static_cast<int16_t>(sinf(angle + PI) * spin_r);
+    int16_t lx = FACE_CENTER_X - EYE_SEP / 2 + roundToInt(cosf(angle) * spin_r);
+    int16_t ly = FACE_CENTER_Y + roundToInt(sinf(angle) * spin_r);
+    int16_t rx = FACE_CENTER_X + EYE_SEP / 2 + roundToInt(cosf(angle + PI) * spin_r);
+    int16_t ry = FACE_CENTER_Y + roundToInt(sinf(angle + PI) * spin_r);
 
-    // Slight squash while dizzy
-    float squash = 0.85f + 0.15f * sinf(static_cast<float>(elapsed) * 0.005f);
-    int16_t squashed_len = static_cast<int16_t>(EYE_LENGTH * squash);
+    // Slight squash while dizzy, also eased in from full height
+    float squash = 1.0f - 0.15f * ramp * (0.5f - 0.5f * cosf(e * 0.006f));
+    int16_t squashed_len = roundToInt(EYE_LENGTH * squash);
 
     left = makePose(lx, ly, EYE_THICKNESS, squashed_len, 0.0f);
     right = makePose(rx, ry, EYE_THICKNESS, squashed_len, 0.0f);
@@ -267,21 +300,35 @@ void FaceAnimation::computeLookDown(EyePose& left, EyePose& right) {
 }
 
 void FaceAnimation::computeListening(EyePose& left, EyePose& right) {
-    // Attentive eyes - fully open, focused forward
+    // Attentive eyes: both identical eyes gently widen and relax
+    // (~1.6 s cycle) so LISTENING reads as alive and visibly different
+    // from the other states. No mouth.
+    float e = static_cast<float>(millis() - m_state_start_ms);
+    float wave = 0.5f - 0.5f * cosf(e * 0.003927f);
+    int16_t h = EYE_LENGTH + roundToInt(4.0f * wave);
     left = leftEye(0, 0, 0.0f);
     right = rightEye(0, 0, 0.0f);
+    left.h = h;
+    right.h = h;
 }
 
 void FaceAnimation::computeThinking(EyePose& left, EyePose& right) {
-    // Focused eyes with subtle gaze movement
-    left = leftEye(m_eye_offset_x, m_eye_offset_y, 0.0f);
-    right = rightEye(m_eye_offset_x, m_eye_offset_y, 0.0f);
+    // Thinking gaze: both eyes glance up-left and drift there slowly,
+    // like pondering. Both eyes stay identical, level and symmetric.
+    float e = static_cast<float>(millis() - m_state_start_ms);
+    int16_t dx = roundToInt(-3.0f + 2.0f * sinf(e * 0.0021f));
+    int16_t dy = roundToInt(-5.0f + 1.5f * sinf(e * 0.0029f));
+    left = leftEye(dx, dy, 0.0f);
+    right = rightEye(dx, dy, 0.0f);
 }
 
 void FaceAnimation::computeSpeaking(EyePose& left, EyePose& right) {
-    // Expressive eyes only - no mouth, never a smile
-    left = leftEye(0, 0, 0.0f);
-    right = rightEye(0, 0, 0.0f);
+    // Speaking: both eyes bob together in a gentle talk rhythm
+    // (~0.57 s cycle) - eyes only, no mouth, never a smile.
+    float e = static_cast<float>(millis() - m_state_start_ms);
+    int16_t dy = roundToInt(2.0f * sinf(e * 0.011f));
+    left = leftEye(0, dy, 0.0f);
+    right = rightEye(0, dy, 0.0f);
 }
 
 void FaceAnimation::computeError(EyePose& left, EyePose& right) {
@@ -360,6 +407,28 @@ float FaceAnimation::smoothstep(float t) {
     return t * t * (3.0f - 2.0f * t);
 }
 
+// Quintic ease-in-out (smootherstep): zero velocity and zero acceleration
+// at both ends, so morphs start and settle without any perceptible jerk.
+float FaceAnimation::easeInOut(float t) {
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
+}
+
+float FaceAnimation::gazeProgress(uint32_t now) const {
+    uint32_t elapsed = now - m_gaze_start_ms;
+    if (elapsed >= GAZE_MOVE_MS) return 1.0f;
+    return easeInOut(static_cast<float>(elapsed) / GAZE_MOVE_MS);
+}
+
+int16_t FaceAnimation::currentGazeX(uint32_t now) const {
+    return roundToInt(lerpFloat(m_gaze_from_x, m_gaze_to_x, gazeProgress(now)));
+}
+
+int16_t FaceAnimation::currentGazeY(uint32_t now) const {
+    return roundToInt(lerpFloat(m_gaze_from_y, m_gaze_to_y, gazeProgress(now)));
+}
+
 // Lid curve: close quickly (40% of duration), reopen slower (60%).
 // Returns 0 = fully open, 1 = fully closed; 0 once the duration has elapsed.
 float FaceAnimation::lidCurve(uint32_t elapsed, uint32_t duration) {
@@ -377,8 +446,12 @@ float FaceAnimation::lerpFloat(float a, float b, float t) {
 }
 
 int16_t FaceAnimation::lerpInt(int16_t a, int16_t b, float t) {
-    // All face coordinates/sizes are non-negative, so +0.5 rounds correctly
-    return static_cast<int16_t>(a + (b - a) * t + 0.5f);
+    // Coordinates/offsets can be negative, so round to nearest either way
+    return roundToInt(static_cast<float>(a) + (static_cast<float>(b) - a) * t);
+}
+
+int16_t FaceAnimation::roundToInt(float v) {
+    return static_cast<int16_t>(v >= 0.0f ? v + 0.5f : v - 0.5f);
 }
 
 FaceAnimation::EyePose FaceAnimation::lerpPose(const EyePose& a, const EyePose& b, float t) {

@@ -2,6 +2,7 @@
 #define DISPLAY_MANAGER_H
 
 #include <Arduino.h>
+#include <esp_heap_caps.h>
 #include <lvgl.h>
 #include <Adafruit_GFX.h>
 #include <Arduino_GFX.h>
@@ -11,6 +12,13 @@
  * Strictly monochrome: only black (#000000) and white (#FFFFFF)
  * Uses Arduino_GFX (GFX_Library_for_Arduino) with JD9853-compatible ST7789 driver
  * as recommended by Waveshare official documentation.
+ *
+ * The Waveshare panel is natively 172×320 portrait with a column offset of 34.
+ * It is rotated to landscape (320×172) at init time.
+ *
+ * Drawing is double-buffered: all draw calls write to a PSRAM frame buffer,
+ * and flush() pushes the completed frame to the display in one block transfer,
+ * eliminating per-frame flicker.
  */
 class DisplayManager {
 public:
@@ -55,6 +63,20 @@ private:
     int8_t m_bl;
     Arduino_ESP32SPI* m_bus;
     Arduino_GFX* m_gfx;
+
+    // PSRAM frame buffer for double buffering
+    uint16_t* m_framebuffer;
+    uint16_t m_fb_width;
+    uint16_t m_fb_height;
+    bool m_fb_psram;  // true if allocated from PSRAM, false if from regular RAM
+
+    // Waveshare panel register initialization sequence
+    bool lcdRegInit();
+
+    // Software drawing into the PSRAM frame buffer
+    void swFillScreen(uint16_t color);
+    void swFillCircle(int16_t x0, int16_t y0, int16_t r, uint16_t color);
+    void pushFramebuffer();
 };
 
 #endif // DISPLAY_MANAGER_H

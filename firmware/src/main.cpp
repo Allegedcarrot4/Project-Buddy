@@ -1,7 +1,8 @@
 /**
  * Pocket-Sized AI Companion Robot - Main Firmware
  * Board: Waveshare ESP32-S3-Touch-LCD-1.47
- * Display: 172 x 320 touchscreen (portrait)
+ * Display: 320 x 172 touchscreen (landscape; panel is 172x320 portrait
+ *          natively with col_offset=34, rotated at init time)
  * 
  * Stage 1: Screen initialization - black and white interface
  */
@@ -42,9 +43,8 @@ AppState* g_app_state = nullptr;
 
 void setup() {
     Serial.begin(115200);
-    while (!Serial) {
-        delay(10);
-    }
+    // Note: do not block on while (!Serial) when using USB Serial/JTAG -
+    // the device must boot and run even when no computer is attached.
 
     Serial.println(F("=== Pocket-Sized AI Companion Robot ==="));
     Serial.println(F("Stage 1: Screen Initialization"));
