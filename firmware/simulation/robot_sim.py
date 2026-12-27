@@ -1770,7 +1770,7 @@ class FaceAnimation:
         self.auto_return_pending = False
         self.auto_return_start = 0.0
         self.auto_return_duration = 0.0
-        self.cycle_enabled = False
+        self._cycle_enabled = False
         self.cycle_index = 0
         self.cycle_start = time.time()
         self._start_time = time.time()
@@ -1852,7 +1852,7 @@ class FaceAnimation:
 
         self.legacy_state = state_name
         self.using_legacy = True
-        self.cycle_enabled = False
+        self._cycle_enabled = False
         self.auto_return_pending = False
         self.auto_return_start = 0.0
         self.auto_return_duration = 0.0
@@ -1873,7 +1873,7 @@ class FaceAnimation:
         self.engine.set_state(state_id, now, mirror)
         self.engine.set_blink_hold(False, now)
         self.auto_return_pending = False
-        self.cycle_enabled = False
+        self._cycle_enabled = False
         self.using_legacy = False
 
     def set_expression(self, expr_name):
@@ -1881,9 +1881,9 @@ class FaceAnimation:
         self.engine.set_expression(expr_name, now)
 
     def set_cycle_enabled(self, enabled):
-        if enabled == self.cycle_enabled:
+        if enabled == self._cycle_enabled:
             return
-        self.cycle_enabled = enabled
+        self._cycle_enabled = enabled
         if enabled:
             self.cycle_index = 0
             self.cycle_start = time.time() - self._start_time
@@ -1891,7 +1891,7 @@ class FaceAnimation:
             self.set_bloub_state(state_name, False)
 
     def advance_cycle(self, now):
-        if not self.cycle_enabled:
+        if not self._cycle_enabled:
             return
         wrapped = (now - self.cycle_start) % self._cycle_total
         acc = 0.0
@@ -1906,7 +1906,7 @@ class FaceAnimation:
 
     def update(self):
         now = time.time() - self._start_time
-        if self.cycle_enabled:
+        if self._cycle_enabled:
             self.advance_cycle(now)
         elif self.auto_return_pending and (now - self.auto_return_start) >= self.auto_return_duration:
             self.set_state("IDLE")
@@ -1928,7 +1928,7 @@ class FaceAnimation:
         return self.engine.blink_held()
 
     def cycle_enabled(self):
-        return self.cycle_enabled
+        return self._cycle_enabled
 
     # ------------------------------------------------------------------
     # Morph / transition tracking (for smooth emotion/state animations)
