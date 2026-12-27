@@ -893,7 +893,7 @@ class BotEngine:
         self.t_cur = 0.0
         self.t_prev = 0.0
         self.blink_at = -10.0
-        self.blink_held = False
+        self._blink_held = False
         self.blink_hold_at = -10.0
         self.lid_from = 1.0
 
@@ -917,7 +917,7 @@ class BotEngine:
         return self.mirror
 
     def blink_held(self):
-        return self.blink_held
+        return self._blink_held
 
     def set_state(self, state_id, now, mirror=False):
         if state_id == self.cur and mirror == self.mirror:
@@ -950,7 +950,7 @@ class BotEngine:
         self.t_cur = now
         self.t_prev = now
         self.blink_at = -10.0
-        self.blink_held = False
+        self._blink_held = False
         self.blink_hold_at = -10.0
         self.lid_from = 1.0
 
@@ -978,10 +978,10 @@ class BotEngine:
         self.look_morph = morph
 
     def set_blink_hold(self, hold, now):
-        if hold == self.blink_held:
+        if hold == self._blink_held:
             return
         current = self.blink_hold_overlay(now)
-        self.blink_held = hold
+        self._blink_held = hold
         self.lid_from = current
         self.blink_hold_at = now
 
@@ -1011,10 +1011,10 @@ class BotEngine:
         return lerp(self.mirror_from_mix, target, ease_out_quint(clamp(since / morph)))
 
     def blink_hold_overlay(self, now):
-        target = 0.0 if self.blink_held else 1.0
+        target = 0.0 if self._blink_held else 1.0
         if self.lid_from == target:
             return target
-        duration = (0.081 if self.blink_held else 0.099) * abs(target - self.lid_from)
+        duration = (0.081 if self._blink_held else 0.099) * abs(target - self.lid_from)
         if duration <= 0.0:
             return target
         k = clamp((now - self.blink_hold_at) / duration)
