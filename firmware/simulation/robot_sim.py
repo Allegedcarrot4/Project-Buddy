@@ -1993,14 +1993,20 @@ class RobotSimulation:
 
     def _set_state(self, state):
         self.face.set_state(state)
+        img = self.face.render()
+        self._draw_image(img)
         self.status_label.config(text=f"State: {state}")
 
     def _set_bloub_state(self, state):
         self.face.set_bloub_state(state, False)
+        img = self.face.render()
+        self._draw_image(img)
         self.status_label.config(text=f"Bloub: {state}")
 
     def _set_expression(self, expr):
         self.face.set_expression(expr)
+        img = self.face.render()
+        self._draw_image(img)
         self.status_label.config(text=f"Expr: {expr}")
 
     def _on_command(self, event):
@@ -2077,12 +2083,11 @@ class RobotSimulation:
                          Image.Resampling.NEAREST)
         # convert "1" mode to RGB for PhotoImage
         rgb = big.convert("RGB")
-        if self.photo is None:
-            self.photo = ImageTk.PhotoImage(rgb)
+        self.photo = ImageTk.PhotoImage(rgb)
+        if self._canvas_image_id is None:
             self._canvas_image_id = self.canvas.create_image(
                 0, 0, image=self.photo, anchor=tk.NW)
         else:
-            self.photo.paste(rgb)
             self.canvas.itemconfig(self._canvas_image_id, image=self.photo)
 
 
