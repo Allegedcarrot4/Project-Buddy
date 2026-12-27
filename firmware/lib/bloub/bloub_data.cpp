@@ -148,6 +148,33 @@ const char* const kExpressionNames[static_cast<int>(ExpressionId::Count)] = {
     "colere", "triste", "effraye", "mefiant", "confus", "curieux",
     "fier", "timide", "blase", "somnolent"};
 
+// English aliases for Bloub's expression names, so the serial console and
+// simulator accept familiar spellings while staying compatible with Bloub's
+// catalogue IDs.
+struct ExpressionAlias {
+    const char* english;
+    ExpressionId id;
+};
+
+constexpr ExpressionAlias kExpressionAliases[static_cast<int>(ExpressionId::Count)] = {
+    {"neutral",     ExpressionId::Neutre},
+    {"attentive",   ExpressionId::Attentif},
+    {"surprised",   ExpressionId::Surpris},
+    {"excited",     ExpressionId::Excite},
+    {"happy",       ExpressionId::Heureux},
+    {"hilarious",   ExpressionId::Hilare},
+    {"angry",       ExpressionId::Colere},
+    {"sad",         ExpressionId::Triste},
+    {"afraid",      ExpressionId::Effraye},
+    {"suspicious",  ExpressionId::Mefiant},
+    {"confused",    ExpressionId::Confus},
+    {"curious",     ExpressionId::Curieux},
+    {"proud",       ExpressionId::Fier},
+    {"shy",         ExpressionId::Timide},
+    {"bored",       ExpressionId::Blase},
+    {"sleepy",      ExpressionId::Somnolent},
+};
+
 bool asciiEqualsIgnoreCase(const char* a, const char* b) {
     if (!a || !b) return false;
     while (*a && *b) {
@@ -525,6 +552,13 @@ bool expressionIdFromName(const char* name, ExpressionId& out) {
     for (int i = 0; i < static_cast<int>(ExpressionId::Count); ++i) {
         if (asciiEqualsIgnoreCase(name, kExpressionNames[i])) {
             out = static_cast<ExpressionId>(i);
+            return true;
+        }
+    }
+    // Fall back to English aliases.
+    for (int i = 0; i < static_cast<int>(ExpressionId::Count); ++i) {
+        if (asciiEqualsIgnoreCase(name, kExpressionAliases[i].english)) {
+            out = kExpressionAliases[i].id;
             return true;
         }
     }

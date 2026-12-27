@@ -94,6 +94,8 @@ static void printHelp() {
     Serial.println(F("    sleep egg hexagon play orbit burst comet swirl"));
     Serial.println(F("  Expressions: neutre attentif surpris excite heureux hilare"));
     Serial.println(F("    colere triste effraye mefiant confus curieux fier timide blase somnolent"));
+    Serial.println(F("  English aliases: neutral attentive surprised excited happy hilarious"));
+    Serial.println(F("    angry sad afraid suspicious confused curious proud shy bored sleepy"));
     Serial.println(F("  STATE <name> | EXPR <name> | CYCLE ON | CYCLE OFF"));
     Serial.println(F("  HELP | STATUS"));
 }
