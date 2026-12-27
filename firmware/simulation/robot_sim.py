@@ -213,6 +213,27 @@ kExpressionNames = [
     "colere", "triste", "effraye", "mefiant", "confus", "curieux",
     "fier", "timide", "blase", "somnolent"]
 
+# English aliases for Bloub's expression names, so commands accept familiar
+# spellings while staying compatible with Bloub's catalogue IDs.
+EXPRESSION_ALIASES = {
+    "neutral":     "neutre",
+    "attentive":   "attentif",
+    "surprised":   "surpris",
+    "excited":     "excite",
+    "happy":       "heureux",
+    "hilarious":   "hilare",
+    "angry":       "colere",
+    "sad":         "triste",
+    "afraid":      "effraye",
+    "suspicious":  "mefiant",
+    "confused":    "confus",
+    "curious":     "curieux",
+    "proud":       "fier",
+    "shy":         "timide",
+    "bored":       "blase",
+    "sleepy":      "somnolent",
+}
+
 # expressions.ts: (id, gaze(yaw,pitch,roll), split, (w,h,open,tilt) x2)
 kExpressions = [
     ("neutre",   (28.49, 28.62, -13.0), 15.46, ((0.186, 0.412, 1.0, 0.0),  (0.186, 0.412, 1.0, 0.0))),
@@ -667,7 +688,11 @@ def particles(t):
 
 def get_expression(expr_id):
     if isinstance(expr_id, str):
-        expr_id = kExpressionNames.index(expr_id)
+        # Accept both Bloub (French) names and English aliases.
+        name = expr_id.lower()
+        if name in EXPRESSION_ALIASES:
+            name = EXPRESSION_ALIASES[name]
+        expr_id = kExpressionNames.index(name)
     return kExpressions[expr_id]
 
 
@@ -1982,9 +2007,9 @@ class RobotSimulation:
         expr_frame.pack(pady=6)
         tk.Label(expr_frame, text="Expressions:", bg=COLOR_BLACK,
                  fg=COLOR_WHITE, font=("Arial", 9)).pack(side=tk.LEFT, padx=2)
-        for ex in kExpressionNames:
-            tk.Button(expr_frame, text=ex, bg=COLOR_WHITE, fg=COLOR_BLACK,
-                      command=lambda e=ex: self._set_expression(e), width=8).pack(side=tk.LEFT, padx=1)
+        for english, bloub in sorted(EXPRESSION_ALIASES.items()):
+            tk.Button(expr_frame, text=english, bg=COLOR_WHITE, fg=COLOR_BLACK,
+                      command=lambda e=bloub: self._set_expression(e), width=8).pack(side=tk.LEFT, padx=1)
 
         self.photo = None
         self._animate()
@@ -2023,7 +2048,8 @@ class RobotSimulation:
             print("[CMD]   LOOK_LEFT LOOK_RIGHT LOOK_UP LOOK_DOWN")
             print("[CMD]   LISTENING THINKING SPEAKING ERROR")
             print("[CMD]   Bloub:", ", ".join(kStateNames))
-            print("[CMD]   Expr:", ", ".join(kExpressionNames))
+            print("[CMD]   Expr:", ", ".join(kExpressionNames),
+                  "(" + ", ".join(sorted(EXPRESSION_ALIASES.keys())) + ")")
             print("[CMD]   STATE <name> | EXPR <name> | CYCLE ON | CYCLE OFF | HELP | STATUS")
             return
         if first == "STATUS":
@@ -2060,8 +2086,11 @@ class RobotSimulation:
         if first.lower() in kStateNames:
             self._set_bloub_state(first.lower())
             return
-        if first.lower() in kExpressionNames:
-            self._set_expression(first.lower())
+        expr_name = first.lower()
+        if expr_name in EXPRESSION_ALIASES:
+            expr_name = EXPRESSION_ALIASES[expr_name]
+        if expr_name in kExpressionNames:
+            self._set_expression(expr_name)
             return
         print(f"[CMD] ERR: unknown: {cmd}")
 
