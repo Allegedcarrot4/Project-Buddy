@@ -188,6 +188,79 @@ void converse(const uint8_t* wavData, size_t wavSize, const char* sessionId) {
 }
 ```
 
+## 5. Face Animation Control — Serial Console
+
+The ESP32-S3 firmware runs Bloub's Circle robot face on the 320x172
+monochrome display (white body on black, R = 70 px centred at (160, 86)).
+Face states and expressions are controlled over the USB Serial/JTAG console
+at 115200 baud. Commands are case-insensitive, one per line, terminated by
+newline.
+
+### Legacy Project-Buddy states
+
+| Command | Bloub mapping | Behavior |
+|---------|---------------|----------|
+| `IDLE` | `idle` + `neutre` | Resting face, natural blinking + idle gaze |
+| `BLINK` | `idle` + held blink | Both eyes held closed (Bloub blink lid curve) |
+| `WINK_LEFT` | `wink`, mirrored | Left eye winks, auto-returns to IDLE after 1.6 s |
+| `WINK_RIGHT` | `wink` | Right eye winks, auto-returns to IDLE after 1.6 s |
+| `DIZZY` | `orbit` | Spinning triangle face, auto-returns to IDLE after 3.4 s |
+| `LOOK_LEFT` | `idle` + absolute look | Eyes aim left at rest elevation |
+| `LOOK_RIGHT` | `idle` + absolute look | Eyes aim right at rest elevation |
+| `LOOK_UP` | `idle` + absolute look | Eyes aim up at rest yaw |
+| `LOOK_DOWN` | `idle` + absolute look | Eyes aim down at rest yaw |
+| `LISTENING` | `idle` + `attentif` | Attentive, gently pulsing eyes |
+| `THINKING` | `thinking` | Pondering face, drifting up-left gaze |
+| `SPEAKING` | `idle` + `heureux` | Speaking face, gentle eye bob |
+| `ERROR` | `alert` | Alert/narrowed-eye face |
+
+### Bloub catalogue states (incl. hidden `swirl`)
+
+Any of these can be sent directly (or via `STATE <name>`):
+`idle thinking wink wide alert notify exclaim sleep egg hexagon play orbit burst comet swirl`
+
+### Expressions
+
+Any of these can be sent directly (or via `EXPR <name>`):
+`neutre attentif surpris excite heureux hilare colere triste effraye mefiant confus curieux fier timide blase somnolent`
+
+Expression changes apply visibly in base-face states (idle/listening/speaking).
+
+### Command forms
+
+```
+<state name>            e.g. IDLE, LISTENING, orbit, swirl
+<expression name>       e.g. heureux, attentif, colere
+STATE <name>            e.g. STATE wink, STATE alert
+EXPR <name>             e.g. EXPR heureux, EXPR colere
+HELP                    print the command list
+STATUS                  print current state, blink-hold, auto-return, look
+```
+
+### Example responses
+
+```
+OK: IDLE
+STATUS state=IDLE legacy=yes blinkHeld=no autoReturn=no look=no
+OK: STATE wink
+STATUS state=WINK_RIGHT legacy=yes blinkHeld=no autoReturn=yes look=no
+OK: EXPR heureux
+```
+
+### AppState::SystemMode mapping (firmware side)
+
+The firmware's `AppState::SystemMode` is mapped onto face states in `main.cpp`:
+
+| SystemMode | Face state |
+|------------|------------|
+| `INITIALIZING` / `IDLE` | `IDLE` |
+| `LISTENING` | `LISTENING` |
+| `THINKING` | `THINKING` |
+| `SPEAKING` | `SPEAKING` |
+| `ERROR` | `ERROR` |
+
+Set the mode from your conversation loop (e.g. `g_app_state->setMode(AppState::SystemMode::LISTENING)` while waiting for STT) and call `mapSystemModeToFace()` or `g_face->setState(...)` to reflect it on the display.
+
 ## CORS
 
 The backend allows configurable CORS via the `ALLOWED_ORIGINS` environment

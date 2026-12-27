@@ -151,6 +151,8 @@ the corresponding API key.
 
 ## For ESP32 integration
 
-See `ESP32_INTEGRATION.md` for example HTTP requests. The backend accepts
-multipart/form-data audio uploads and returns JSON with base64-encoded audio
-for TTS responses.
+See `ESP32_INTEGRATION.md` for example HTTP requests (STT/chat/tts/conversation)
+and for the face animation serial-console commands (state/expression control,
+`HELP`/`STATUS`). The firmware face is a port of Bloub's Circle robot face;
+see `firmware/README.md` for the full firmware source layout, memory map and
+legacy state mapping.

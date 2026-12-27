@@ -52,6 +52,11 @@ public:
 
     Arduino_GFX* getGfx() { return m_gfx; }
 
+    // Direct RGB565 PSRAM frame buffer access for full-frame renderers such as
+    // FaceAnimation. Call flush() after writing a frame to present it.
+    uint16_t* getFramebuffer() { return m_framebuffer; }
+    size_t framebufferPixels() const { return static_cast<size_t>(m_fb_width) * m_fb_height; }
+
 private:
     uint16_t m_width;
     uint16_t m_height;
