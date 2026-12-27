@@ -686,19 +686,19 @@ def blend_expression(a, b, t):
 
 
 def blend_silhouette(a, b, t):
-    radii = [lerp(a["sil"]["radii"][i], b["sil"]["radii"][i], t) for i in range(kProfileSamples)]
-    d_rot = b["sil"]["rot"] - a["sil"]["rot"]
+    radii = [lerp(a["radii"][i], b["radii"][i], t) for i in range(kProfileSamples)]
+    d_rot = b["rot"] - a["rot"]
     while d_rot > kPi:
         d_rot -= kTau
     while d_rot < -kPi:
         d_rot += kTau
-    rot = a["sil"]["rot"] + d_rot * t
+    rot = a["rot"] + d_rot * t
     return {
         "radii": radii, "rot": rot,
-        "cx": lerp(a["sil"]["cx"], b["sil"]["cx"], t),
-        "cy": lerp(a["sil"]["cy"], b["sil"]["cy"], t),
-        "sx": lerp(a["sil"]["sx"], b["sil"]["sx"], t),
-        "sy": lerp(a["sil"]["sy"], b["sil"]["sy"], t),
+        "cx": lerp(a["cx"], b["cx"], t),
+        "cy": lerp(a["cy"], b["cy"], t),
+        "sx": lerp(a["sx"], b["sx"], t),
+        "sy": lerp(a["sy"], b["sy"], t),
     }
 
 
