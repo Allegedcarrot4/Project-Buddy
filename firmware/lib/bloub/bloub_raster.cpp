@@ -31,6 +31,7 @@ Rasterizer::Rasterizer(uint8_t* accum, uint8_t* scratch, uint8_t* subMask,
     , m_cx(0.0f)
     , m_cy(0.0f)
     , m_scale(70.0)
+    , m_arcSamplesPerAxis(2)
 {
     if (m_width > kMaxWidth) m_width = kMaxWidth;
     if (m_height > kMaxHeight) m_height = kMaxHeight;
@@ -554,11 +555,12 @@ void Rasterizer::drawNotification(const BotFrame& frame) {
 
 void Rasterizer::clearSubMask(const BBox& bbox) {
     if (bbox.empty) return;
+    const int kCount = m_arcSamplesPerAxis * m_arcSamplesPerAxis;
     for (int y = bbox.y0; y <= bbox.y1; ++y) {
         uint8_t* cell = m_subMask +
             (static_cast<size_t>(y) * static_cast<size_t>(m_width) +
-             static_cast<size_t>(bbox.x0)) * static_cast<size_t>(kArcSampleCount);
-        const int bytes = (bbox.x1 - bbox.x0 + 1) * kArcSampleCount;
+             static_cast<size_t>(bbox.x0)) * static_cast<size_t>(kCount);
+        const int bytes = (bbox.x1 - bbox.x0 + 1) * kCount;
         for (int i = 0; i < bytes; ++i) cell[i] = 0;
     }
 }
@@ -575,10 +577,10 @@ void Rasterizer::rasterizeArcSegmentMask(float ax, float ay, float bx, float by,
     // Max (union) over arcs per sub-sample, then averaged over the N*N
     // sub-samples per pixel. This approximates resvg's per-pixel area
     // coverage for stroked paths.
-    constexpr int N = kArcSamplesPerAxis;
-    constexpr int kCount = kArcSampleCount;
-    constexpr float kCell = 1.0f / static_cast<float>(N);
-    constexpr float kHalfCell = kCell * 0.5f;
+    const int N = m_arcSamplesPerAxis;
+    const int kCount = N * N;
+    const float kCell = 1.0f / static_cast<float>(N);
+    const float kHalfCell = kCell * 0.5f;
     const float fullDist = halfWidth - kHalfCell;
     const float fullDist2 = fullDist > 0.0f ? fullDist * fullDist : 0.0f;
     const float zeroDist = halfWidth + kHalfCell;
@@ -647,8 +649,8 @@ void Rasterizer::rasterizeArcSegmentMask(float ax, float ay, float bx, float by,
 void Rasterizer::compositeArcMask(const BBox& bbox, float opacity) {
     if (bbox.empty || opacity <= 0.0f) return;
     if (opacity > 1.0f) opacity = 1.0f;
-    constexpr int kCount = kArcSampleCount;
-    constexpr float invTotal = 1.0f / (255.0f * static_cast<float>(kCount));
+    const int kCount = m_arcSamplesPerAxis * m_arcSamplesPerAxis;
+    const float invTotal = 1.0f / (255.0f * static_cast<float>(kCount));
     for (int y = bbox.y0; y <= bbox.y1; ++y) {
         const size_t rowOffset = static_cast<size_t>(y) * static_cast<size_t>(m_width);
         const uint8_t* cell = m_subMask +
@@ -828,6 +830,12 @@ void Rasterizer::writeRgb565(uint16_t* dst, int dstStride,
             row[x] = pixelWhite(x, y) ? white : black;
         }
     }
+}
+
+void Rasterizer::setArcSamplesPerAxis(int n) {
+    if (n < 1) n = 1;
+    if (n > kMaxArcSamplesPerAxis) n = kMaxArcSamplesPerAxis;
+    m_arcSamplesPerAxis = n;
 }
 
 }  // namespace bloub

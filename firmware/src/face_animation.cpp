@@ -560,6 +560,17 @@ void FaceAnimation::renderAt(double now) {
     if (!framebuffer) return;
 
     const bloub::BotFrame& frame = m_engine->sample(now);
+
+    // Reduce arc supersampling for simple states to save CPU.
+    // Orbit has 6 overlapping rings → keep 4x4. Play/comet/swirl have
+    // 3-4 arcs → 2x2 is sufficient. All other states have no arcs.
+    bloub::StateId st = m_engine->state();
+    if (st == bloub::StateId::Orbit) {
+        m_rasterizer->setArcSamplesPerAxis(4);
+    } else {
+        m_rasterizer->setArcSamplesPerAxis(2);
+    }
+
     m_rasterizer->render(frame, m_engine->scale());
     m_rasterizer->writeRgb565(framebuffer, m_display->width(),
                               kRgb565White, kRgb565Black);

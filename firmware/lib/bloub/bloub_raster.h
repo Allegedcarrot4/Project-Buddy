@@ -43,18 +43,15 @@ public:
     static constexpr int kEyeSemicircleSteps = 24;
     static constexpr int kMaxEyePoints = 2 * (kEyeSemicircleSteps + 1);
     static constexpr int kCircleSamplesPerAxis = 16;
-    // Sub-samples per pixel axis for unioning overlapping opaque arc strokes.
-    // 8x8 cells/pixel (64 bytes/pixel, 3,522,560 bytes at 320x172). Each
-    // sub-sample uses a linear coverage ramp (matching resvg's area coverage
-    // per sub-sample), max (union) over arcs per sub-sample, then averaged
-    // over the 64 sub-samples per pixel. The mask lives in PSRAM on the target
-    // board.
-    static constexpr int kArcSamplesPerAxis = 8;
-    static constexpr int kArcSampleCount = kArcSamplesPerAxis * kArcSamplesPerAxis;
+    // Maximum sub-samples per pixel axis for arc stroke union (used for buffer
+    // sizing). The actual per-axis count is set at runtime via
+    // setArcSamplesPerAxis(); simple states with few or no arcs use 2x2 (4
+    // samples/pixel), complex states like orbit use 4x4 (16 samples/pixel).
+    static constexpr int kMaxArcSamplesPerAxis = 8;
+    static constexpr int kMaxArcSampleCount = kMaxArcSamplesPerAxis * kMaxArcSamplesPerAxis;
 
     // accum, scratch: width*height bytes each. subMask: width*height*
-    // kArcSampleCount bytes (per-pixel sub-sample coverage values for arc
-    // stroke union).
+    // kMaxArcSampleCount bytes (allocated at max; runtime usage may be less).
     Rasterizer(uint8_t* accum, uint8_t* scratch, uint8_t* subMask,
                int width = kMaxWidth, int height = kMaxHeight);
 
@@ -63,11 +60,17 @@ public:
     }
     static size_t subMaskBytes(int width = kMaxWidth, int height = kMaxHeight) {
         return static_cast<size_t>(width) * static_cast<size_t>(height) *
-               static_cast<size_t>(kArcSampleCount);
+               static_cast<size_t>(kMaxArcSampleCount);
     }
 
     int width() const { return m_width; }
     int height() const { return m_height; }
+
+    // Runtime arc sub-sample control. Call before render() to trade quality
+    // for speed: 2x2 (4 samples/pixel) for simple states, 4x4 (16 samples/
+    // pixel) for complex arc states like orbit.
+    void setArcSamplesPerAxis(int n);
+    int arcSamplesPerAxis() const { return m_arcSamplesPerAxis; }
 
     // Renders one frame onto a black canvas.
     void render(const BotFrame& frame, double scale);
@@ -154,6 +157,7 @@ private:
     float m_cx;
     float m_cy;
     double m_scale;
+    int m_arcSamplesPerAxis;  // runtime sub-samples per axis (2 or 4)
 
     // Fixed work storage (sized for kMaxWidth x kMaxHeight).
     Edge m_edges[kMaxPolygonVertices];
