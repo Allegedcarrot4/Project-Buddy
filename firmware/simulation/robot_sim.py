@@ -1775,6 +1775,18 @@ class FaceAnimation:
         self.cycle_start = time.time()
         self._start_time = time.time()
         self.depart_fige = None
+        self._last_state = None
+        self._last_expr = None
+        self._demo_enabled = False
+        self._demo_index = 0
+        self._demo_start = 0.0
+        self._demo_states = ["idle", "thinking", "wink", "wide", "alert", "notify",
+                             "exclaim", "sleep", "egg", "hexagon", "play", "orbit",
+                             "burst", "comet", "swirl"]
+        self._demo_expressions = ["neutre", "attentif", "surpris", "excite",
+                                  "heureux", "hilare", "colere", "triste",
+                                  "effraye", "mefiant", "confus", "curieux",
+                                  "fier", "timide", "blase", "somnolent"]
 
         # Legacy mapping (matches firmware/face_animation.cpp)
         self._legacy_map = {
@@ -1898,6 +1910,8 @@ class FaceAnimation:
             self.advance_cycle(now)
         elif self.auto_return_pending and (now - self.auto_return_start) >= self.auto_return_duration:
             self.set_state("IDLE")
+        elif self._demo_enabled:
+            self.advance_demo(now)
         return self.render()
 
     def render(self):
@@ -1915,6 +1929,80 @@ class FaceAnimation:
 
     def cycle_enabled(self):
         return self.cycle_enabled
+
+    # ------------------------------------------------------------------
+    # Morph / transition tracking (for smooth emotion/state animations)
+    # ------------------------------------------------------------------
+
+    def morph_state_progress(self, now=None):
+        """Return morph progress (0.0-1.0) for the current state transition,
+        or None if no morph is active."""
+        if not self.engine:
+            return None
+        defn = self.engine._state_def(self.engine.cur)
+        since = now - self.engine.t_cur if now is not None else \
+            (time.time() - self._start_time) - self.engine.t_cur
+        if since < defn["morph"]:
+            return since / defn["morph"]
+        return None
+
+    def morph_expr_progress(self, now=None):
+        """Return morph progress (0.0-1.0) for the current expression transition,
+        or None if no morph is active."""
+        if not self.engine or not self.engine.has_expr_prev:
+            return None
+        if now is None:
+            now = time.time() - self._start_time
+        k = (now - self.engine.expr_at) / kShapeMorph
+        if k < 1.0:
+            return k
+        return None
+
+    def is_morphing(self, now=None):
+        """True if either a state or expression morph is active."""
+        return (self.morph_state_progress(now) is not None or
+                self.morph_expr_progress(now) is not None)
+
+    # ------------------------------------------------------------------
+    # Auto-demo mode: cycle through expressions/states to showcase morphs
+    # ------------------------------------------------------------------
+
+    def set_demo_enabled(self, enabled):
+        """Enable/disable the auto-demo that cycles through expressions
+        and states to showcase Bloub's smooth morph animations."""
+        if enabled == self._demo_enabled:
+            return
+        self._demo_enabled = enabled
+        if enabled:
+            self._demo_index = 0
+            self._demo_start = time.time() - self._start_time
+            self._demo_next_at = self._demo_start + 2.0  # first demo after 2s
+
+    def advance_demo(self, now):
+        """Advance the auto-demo if enabled. Cycles through expressions
+        and states every ~2 seconds, showcasing smooth morphs."""
+        if not self._demo_enabled:
+            return
+        if now < self._demo_next_at:
+            return
+        # Cycle: expressions first, then states
+        if self._demo_index < len(self._demo_expressions):
+            expr = self._demo_expressions[self._demo_index]
+            self.set_expression(expr)
+            self._demo_index += 1
+        elif self._demo_index < len(self._demo_expressions) + len(self._demo_states):
+            st = self._demo_states[self._demo_index - len(self._demo_expressions)]
+            self.set_bloub_state(st, False)
+            self._demo_index += 1
+        else:
+            # Loop back to start
+            self._demo_index = 0
+            expr = self._demo_expressions[0]
+            self.set_expression(expr)
+            self._demo_index = 1
+        self._demo_next_at = now + 2.0
+
+    # ------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -1950,7 +2038,7 @@ class RobotSimulation:
         self.status_label.pack(pady=4)
 
         # Instructions
-        tk.Label(root, text="Pure monochrome  |  Bloub Circle face  |  320x172  |  Type HELP for commands",
+        tk.Label(root, text="Pure monochrome  |  Bloub Circle face  |  Smooth morphs  |  320x172  |  Type HELP for commands",
                  bg=COLOR_BLACK, fg=COLOR_WHITE, font=("Arial", 9)).pack(pady=2)
 
         # Command entry
@@ -2002,6 +2090,16 @@ class RobotSimulation:
         tk.Button(cycle_frame, text="CYCLE OFF", bg=COLOR_WHITE, fg=COLOR_BLACK,
                   command=lambda: self.face.set_cycle_enabled(False), width=8).pack(side=tk.LEFT, padx=2)
 
+        # Demo (auto morph showcase)
+        demo_frame = tk.Frame(root, bg=COLOR_BLACK)
+        demo_frame.pack(pady=6)
+        tk.Label(demo_frame, text="Demo:", bg=COLOR_BLACK,
+                 fg=COLOR_WHITE, font=("Arial", 9)).pack(side=tk.LEFT, padx=2)
+        tk.Button(demo_frame, text="DEMO ON", bg=COLOR_WHITE, fg=COLOR_BLACK,
+                  command=lambda: self.face.set_demo_enabled(True), width=8).pack(side=tk.LEFT, padx=2)
+        tk.Button(demo_frame, text="DEMO OFF", bg=COLOR_WHITE, fg=COLOR_BLACK,
+                  command=lambda: self.face.set_demo_enabled(False), width=8).pack(side=tk.LEFT, padx=2)
+
         # Expressions
         expr_frame = tk.Frame(root, bg=COLOR_BLACK)
         expr_frame.pack(pady=6)
@@ -2050,11 +2148,17 @@ class RobotSimulation:
             print("[CMD]   Bloub:", ", ".join(kStateNames))
             print("[CMD]   Expr:", ", ".join(kExpressionNames),
                   "(" + ", ".join(sorted(EXPRESSION_ALIASES.keys())) + ")")
-            print("[CMD]   STATE <name> | EXPR <name> | CYCLE ON | CYCLE OFF | HELP | STATUS")
+            print("[CMD]   STATE <name> | EXPR <name> | CYCLE ON|OFF | DEMO ON|OFF | HELP | STATUS")
             return
         if first == "STATUS":
             print(f"[STATUS] state={self.face.current_state_name()}")
-            print(f"[STATUS] blinkHeld={self.face.blink_held()} cycle={self.face.cycle_enabled()}")
+            print(f"[STATUS] blinkHeld={self.face.blink_held()} cycle={self.face.cycle_enabled()} demo={self.face._demo_enabled}")
+            sp = self.face.morph_state_progress()
+            ep = self.face.morph_expr_progress()
+            if sp is not None:
+                print(f"[STATUS] stateMorph={sp*100:.1f}%")
+            if ep is not None:
+                print(f"[STATUS] exprMorph={ep*100:.1f}%")
             return
         if first == "CYCLE":
             if not rest:
@@ -2066,6 +2170,17 @@ class RobotSimulation:
                 self.face.set_cycle_enabled(False)
             else:
                 print("[CMD] ERR: use CYCLE ON or CYCLE OFF")
+            return
+        if first == "DEMO":
+            if not rest:
+                print("[CMD] ERR: DEMO ON|OFF")
+                return
+            if rest[0].upper() == "ON":
+                self.face.set_demo_enabled(True)
+            elif rest[0].upper() == "OFF":
+                self.face.set_demo_enabled(False)
+            else:
+                print("[CMD] ERR: use DEMO ON or DEMO OFF")
             return
         if first in ("STATE", "SET"):
             if not rest:
@@ -2103,7 +2218,22 @@ class RobotSimulation:
         img = self.face.update()
         if img is not None:
             self._draw_image(img)
-        self.status_label.config(text=f"State: {self.face.current_state_name()}")
+
+        # Build status line with morph progress and blink state
+        state_name = self.face.current_state_name()
+        parts = [f"State: {state_name}"]
+        if self.face.is_morphing():
+            sp = self.face.morph_state_progress()
+            ep = self.face.morph_expr_progress()
+            prog = max(p for p in (sp, ep) if p is not None)
+            parts.append(f"morphing {prog*100:.0f}%")
+        if self.face.blink_held():
+            parts.append("blinkHELD")
+        if self.face.cycle_enabled():
+            parts.append("CYCLE")
+        if self.face._demo_enabled:
+            parts.append("DEMO")
+        self.status_label.config(text=" | ".join(parts))
         self.root.after(16, self._animate)
 
     def _draw_image(self, img):
