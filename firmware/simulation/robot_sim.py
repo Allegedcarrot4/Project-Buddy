@@ -1071,6 +1071,7 @@ class BotEngine:
         if orig is None:
             return pose_cur
         ratio = ease_out_quint(clamp(since / defn["morph"]))
+        ratio = max(ratio, 0.3)  # Minimum visible morph so transitions don't look frozen
         return blend_pose(orig, pose_cur, ratio)
 
     def sample(self, now):
@@ -1083,6 +1084,7 @@ class BotEngine:
             orig = self.origine(now, expr)
             if orig is not None:
                 ratio = ease_out_quint(clamp(since / defn["morph"]))
+                ratio = max(ratio, 0.3)  # Minimum visible morph so transitions don't look frozen
                 pose = blend_pose(orig, pose_cur, ratio)
         return self.build_frame(pose, now)
 
