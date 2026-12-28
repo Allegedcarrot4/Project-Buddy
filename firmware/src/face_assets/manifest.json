@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "screen_w": 320,
+  "screen_h": 172,
+  "fps": 15,
+  "frame_bytes": 6880,
+  "expressions": {
+    "attentif": {
+      "dir": "attentif",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "blase": {
+      "dir": "blase",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "colere": {
+      "dir": "colere",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "confus": {
+      "dir": "confus",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "curieux": {
+      "dir": "curieux",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "effraye": {
+      "dir": "effraye",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "excite": {
+      "dir": "excite",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "fier": {
+      "dir": "fier",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "heureux": {
+      "dir": "heureux",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "hilare": {
+      "dir": "hilare",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "mefiant": {
+      "dir": "mefiant",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "neutre": {
+      "dir": "neutre",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "somnolent": {
+      "dir": "somnolent",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "surpris": {
+      "dir": "surpris",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "timide": {
+      "dir": "timide",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    },
+    "triste": {
+      "dir": "triste",
+      "frame_count": 52,
+      "fps": 15,
+      "frame_duration_ms": 66.66666666666667,
+      "frame_bytes": 6880,
+      "total_duration_ms": 3466.666666666667
+    }
+  }
+}
