@@ -1790,6 +1790,8 @@ class FaceAnimation:
                                   "effraye", "mefiant", "confus", "curieux",
                                   "fier", "timide", "blase", "somnolent"]
 
+        self.simple_face = SimpleFacePlayer()
+
         # Legacy mapping (matches firmware/face_animation.cpp)
         self._legacy_map = {
             "IDLE":        ("idle",        "neutre",    False, False),
@@ -1819,6 +1821,10 @@ class FaceAnimation:
 
     def set_state(self, state_name):
         """Legacy Project-Buddy state name."""
+        if self.use_simple_face:
+            self.simple_face.set_state(state_name)
+            return
+
         now = time.time() - self._start_time
         if state_name in self._legacy_map:
             bloub_state, expr, mirror, hold_blink = self._legacy_map[state_name]
@@ -1877,10 +1883,39 @@ class FaceAnimation:
         self.auto_return_pending = False
         self._cycle_enabled = False
         self.using_legacy = False
+        self.use_simple_face = False
 
     def set_expression(self, expr_name):
+        if self.use_simple_face:
+            self.simple_face.set_expression(expr_name)
+            return
         now = time.time() - self._start_time
         self.engine.set_expression(expr_name, now)
+
+    def set_blink_hold(self, hold, now):
+        if self.use_simple_face:
+            self.simple_face.set_blink_hold(hold, now)
+            return
+        if not self.engine:
+            return
+        self.engine.set_blink_hold(hold, now)
+
+    def set_look(self, yaw, pitch, mix, now):
+        if self.use_simple_face:
+            self.simple_face.set_look(yaw, pitch, mix, now)
+            return
+        if not self.engine:
+            return
+        self.engine.set_look({"yaw": yaw, "pitch": pitch, "mix": mix,
+                              "spin": 0.0, "wander": 0.0}, now)
+
+    def clear_look(self, now):
+        if self.use_simple_face:
+            self.simple_face.clear_look(now)
+            return
+        if not self.engine:
+            return
+        self.engine.clear_look(now)
 
     def set_cycle_enabled(self, enabled):
         if enabled == self._cycle_enabled:
@@ -1908,6 +1943,9 @@ class FaceAnimation:
 
     def update(self):
         now = time.time() - self._start_time
+        if self.use_simple_face:
+            self.simple_face.update(now)
+            return self.simple_face.render()
         if self._cycle_enabled:
             self.advance_cycle(now)
         elif self.auto_return_pending and (now - self.auto_return_start) >= self.auto_return_duration:
@@ -1917,6 +1955,8 @@ class FaceAnimation:
         return self.render()
 
     def render(self):
+        if self.use_simple_face:
+            return self.simple_face.render()
         now = time.time() - self._start_time
         frame = self.engine.sample(now)
         return self.renderer.render(frame)
@@ -2008,8 +2048,294 @@ class FaceAnimation:
 
 
 # ---------------------------------------------------------------------------
+# SimpleFacePlayer - renders pre-rendered monochrome frames from .bin files
+# ---------------------------------------------------------------------------
+
+class SimpleFacePlayer:
+    """Renders pre-rendered monochrome frames from face_assets/.
+
+    Each frame is 320x172 1-bit Bayer-dithered packed as 6,880 bytes.
+    Frames are stored as face_assets/<expression>/frame_NNN.bin.
+    """
+
+    # Map legacy state names to expression directory names
+    LEGACY_TO_EXPR = {
+        "IDLE": "idle",
+        "BLINK": "idle",
+        "WINK_LEFT": "idle",
+        "WINK_RIGHT": "idle",
+        "DIZZY": "orbit",        # no orbit frames yet -> idle fallback
+        "LOOK_LEFT": "idle",
+        "LOOK_RIGHT": "idle",
+        "LOOK_UP": "idle",
+        "LOOK_DOWN": "idle",
+        "LISTENING": "attentif",
+        "THINKING": "curieux",    # closest to thinking
+        "SPEAKING": "heureux",
+        "ERROR": "colere",
+    }
+
+    def __init__(self, width=SCREEN_WIDTH, height=SCREEN_HEIGHT):
+        self.width = width
+        self.height = height
+        self.frame_bytes = (width * height) // 8  # 55,040 bytes
+
+        self.frame_count = 0
+        self.current_frame = 0
+        self.current_expr = None
+        self.frame_buffer = None
+
+        # Blink state
+        self.blink_held = False
+        self.blink_lid = 1.0
+        self.blink_hold_lid = 1.0
+        self.blink_hold_at = -10.0
+        self.blink_phase = -10.0
+        self.blink_interval = 3.0
+
+        # Idle gaze drift
+        self.gaze_from_yaw = 0.0
+        self.gaze_from_pitch = 0.0
+        self.gaze_to_yaw = 0.0
+        self.gaze_to_pitch = 0.0
+        self.gaze_start = 0.0
+        self.gaze_interval = 3.0
+
+        # Auto-return timers
+        self.auto_return_pending = False
+        self.auto_return_start_sec = 0.0
+        self.auto_return_duration_sec = 0.0
+
+        # Eye geometry
+        self.eye_w = 0.186
+        self.eye_h = 0.412
+        self.eye_tilt_l = 0.0
+        self.eye_tilt_r = 0.0
+
+        # Frame timing
+        self.frame_period_ms = 1000.0 / TARGET_FPS
+        self.last_frame_ms = 0.0
+
+        self.face_cx = SCREEN_WIDTH / 2.0   # 160
+        self.face_cy = SCREEN_HEIGHT / 2.0  # 86
+        self.face_radius = FACE_CIRCLE_R     # 70
+
+    def begin(self):
+        """Load first frame (idle/neutre)."""
+        self.set_state("IDLE")
+
+    def update(self, now):
+        """Advance blink/gaze/auto-return timers and advance frame if due."""
+        self._update_blink(now)
+        self._update_gaze(now)
+
+        changed = False
+        if self.frame_count > 0:
+            if now - self.last_frame_ms >= self.frame_period_ms:
+                self.last_frame_ms = now
+                self.current_frame = (self.current_frame + 1) % self.frame_count
+                changed = True
+        return changed
+
+    def render(self):
+        """Return current frame as PIL Image (mode '1')."""
+        if not self.frame_buffer:
+            return Image.new("1", (self.width, self.height), 0)
+        return Image.frombytes("1", (self.width, self.height),
+                               self.frame_buffer)
+
+    def set_state(self, state_name):
+        """Change state - loads new expression frames."""
+        now = time.time() - self._start_time
+
+        # Map legacy state name to expression directory
+        expr_name = self.LEGACY_TO_EXPR.get(state_name, "neutre")
+        self.load_state(expr_name)
+
+        self.m_legacy_state = state_name
+        self.m_look_active = False
+        self.m_autoReturnPending = False
+        self.auto_return_start_sec = 0.0
+        self.auto_return_duration_sec = 0.0
+
+        if state_name in ("WINK_LEFT", "WINK_RIGHT"):
+            self.auto_return_pending = True
+            self.auto_return_start_sec = now
+            self.auto_return_duration_sec = 1.6
+        elif state_name == "DIZZY":
+            self.auto_return_pending = True
+            self.auto_return_start_sec = now
+            self.auto_return_duration_sec = 3.4
+
+    def set_expression(self, expr_name):
+        """Change expression."""
+        self.load_state(expr_name)
+
+    def set_blink_hold(self, hold, now):
+        """Hold eyes closed (or release)."""
+        if hold == self.blink_held:
+            return
+        self.blink_held = hold
+        self.blink_hold_lid = self.blink_lid
+        self.blink_hold_at = now
+
+    def set_look(self, yaw, pitch, mix, now):
+        """Apply absolute look target."""
+        self.look_yaw = yaw
+        self.look_pitch = pitch
+        self.look_active = True
+        self.look_from_yaw = self.look_yaw
+        self.look_from_pitch = self.look_pitch
+        self.look_at = now
+
+    def clear_look(self, now):
+        self.look_active = False
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    def load_state(self, expr_name):
+        """Load frames for a given expression directory."""
+        if self.current_expr == expr_name:
+            return  # already loaded
+
+        self.current_expr = expr_name
+        self.current_frame = 0
+        self.frame_buffer = None
+
+        expr_dir = os.path.join(FACE_ASSETS_DIR, expr_name)
+        # Count frames
+        frame_count = 0
+        while True:
+            path = os.path.join(expr_dir, f"frame_{frame_count:03d}.bin")
+            if os.path.exists(path):
+                frame_count += 1
+            else:
+                break
+
+        self.frame_count = frame_count
+        if frame_count > 0:
+            self.load_frame(0)
+
+    def load_frame(self, index):
+        """Load a specific frame from disk into self.frame_buffer."""
+        if self.frame_count == 0:
+            return
+        index = index % self.frame_count
+        self.current_frame = index
+
+        path = os.path.join(FACE_ASSETS_DIR, self.current_expr,
+                            f"frame_{index:03d}.bin")
+        try:
+            with open(path, "rb") as f:
+                data = f.read(self.frame_bytes)
+        except FileNotFoundError:
+            return
+
+        self.frame_buffer = data
+
+    def _update_blink(self, now):
+        """Blink animation logic."""
+        if self.blink_held:
+            target = 0.0
+            if self.blink_hold_lid != target:
+                duration = 0.081 * abs(target - self.blink_hold_lid)
+                if duration > 0.0:
+                    k = clamp((now - self.blink_hold_at) / duration,
+                              0.0, 1.0)
+                    self.blink_lid = (self.blink_hold_lid +
+                                      (target - self.blink_hold_lid) * k)
+            return
+
+        # Natural blink schedule: deterministic, starts at 1.4 s
+        for start in BLINK_SCHEDULE:
+            if now < start:
+                break
+            k = (now - start) / 0.18
+            if 0.0 <= k <= 1.0:
+                if k < 0.45:
+                    self.blink_lid = 1.0 - k / 0.45
+                else:
+                    self.blink_lid = (k - 0.45) / 0.55
+                return
+        self.blink_lid = 1.0
+
+    def _update_gaze(self, now):
+        """Blend look target with gaze drift."""
+        target_yaw = self.look_yaw
+        target_pitch = self.look_pitch
+
+        if not self.look_active:
+            elapsed = now - self.gaze_start
+            if elapsed >= self.gaze_interval:
+                self.gaze_start = now
+                self.gaze_from_yaw = self.gaze_to_yaw
+                self.gaze_from_pitch = self.gaze_to_pitch
+                self.gaze_to_yaw = (random(0, 200) - 100) * 0.1  # -10..10 deg
+                self.gaze_to_pitch = (random(0, 100) - 50) * 0.1  # -5..5 deg
+                self.gaze_interval = 3.0 + random(0, 200) * 0.01  # 3-5 s
+
+            elapsed_ratio = (now - self.gaze_start) / self.gaze_interval
+            eased = easeOutQuint(clamp(elapsed_ratio, 0.0, 1.0))
+            target_yaw = (self.gaze_from_yaw +
+                          (self.gaze_to_yaw - self.gaze_from_yaw) * eased)
+            target_pitch = (self.gaze_from_pitch +
+                            (self.gaze_to_pitch - self.gaze_from_pitch) *
+                            eased)
+        else:
+            elapsed = now - self.look_at
+            k = clamp(elapsed / self.lookMorph, 0.0, 1.0)
+            eased = easeOutQuint(k)
+            target_yaw = (self.look_from_yaw +
+                          (self.look_yaw - self.look_from_yaw) * eased)
+            target_pitch = (self.look_from_pitch +
+                            (self.look_pitch - self.look_from_pitch) * eased)
+
+        self.eye_tilt_l = target_yaw * 0.5   # tilt follows gaze
+        self.eye_tilt_r = -target_yaw * 0.5   # opposite tilt
+
+    def update_expression_geometry(self):
+        """Map expression ID to eye geometry."""
+        w, h = 0.186, 0.412  # default neutre
+        if self.current_expr == "neutre":
+            w, h = 0.186, 0.412
+        elif self.current_expr == "attentif":
+            w, h = 0.210, 0.440
+        elif self.current_expr == "surpris":
+            w, h = 0.450, 0.470
+        elif self.current_expr == "excite":
+            w, h = 0.400, 0.560
+        elif self.current_expr == "heureux":
+            w, h = 0.270, 0.170
+        elif self.current_expr == "hilare":
+            w, h = 0.340, 0.130
+        elif self.current_expr == "colere":
+            w, h = 0.340, 0.150
+        elif self.current_expr == "triste":
+            w, h = 0.220, 0.400
+        elif self.current_expr == "effraye":
+            w, h = 0.400, 0.600
+        elif self.current_expr == "mefiant":
+            w, h = 0.210, 0.400
+        elif self.current_expr == "confus":
+            w, h = 0.200, 0.440
+        elif self.current_expr == "curieux":
+            w, h = 0.240, 0.460
+        elif self.current_expr == "fier":
+            w, h = 0.300, 0.150
+        elif self.current_expr == "timide":
+            w, h = 0.170, 0.300
+        elif self.current_expr == "blase":
+            w, h = 0.300, 0.120
+        elif self.current_expr == "somnolent":
+            w, h = 0.200, 0.420
+        self.eye_w, self.eye_h = w, h
+
+# ---------------------------------------------------------------------------
 # tkinter UI
 # ---------------------------------------------------------------------------
+
 
 class RobotSimulation:
     def __init__(self, root):
