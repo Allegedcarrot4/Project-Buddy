@@ -25,6 +25,8 @@ from PIL import Image, ImageTk
 # ---------------------------------------------------------------------------
 SCREEN_WIDTH = 320
 SCREEN_HEIGHT = 172
+TARGET_FPS = 15
+FRAME_INTERVAL_MS = 1000.0 / TARGET_FPS
 SCALE = 3  # laptop upscale factor
 
 COLOR_BLACK = "#000000"
@@ -1790,6 +1792,10 @@ class FaceAnimation:
                                   "effraye", "mefiant", "confus", "curieux",
                                   "fier", "timide", "blase", "somnolent"]
 
+        # SimpleFace pre-rendered player
+        self.simple_face = SimpleFacePlayer()
+        self.use_simple_face = True
+
         self.simple_face = SimpleFacePlayer()
 
         # Legacy mapping (matches firmware/face_animation.cpp)
@@ -2120,6 +2126,18 @@ class SimpleFacePlayer:
         self.face_cy = SCREEN_HEIGHT / 2.0  # 86
         self.face_radius = FACE_CIRCLE_R     # 70
 
+        self._start_time = time.time()
+
+        # Look target
+        self.look_yaw = 0.0
+        self.look_pitch = 0.0
+        self.look_mix = 0.0
+        self.look_active = False
+        self.look_from_yaw = 0.0
+        self.look_from_pitch = 0.0
+        self.look_at = -10.0
+        self.look_morph = 0.24
+
     def begin(self):
         """Load first frame (idle/neutre)."""
         self.set_state("IDLE")
@@ -2272,12 +2290,12 @@ class SimpleFacePlayer:
                 self.gaze_start = now
                 self.gaze_from_yaw = self.gaze_to_yaw
                 self.gaze_from_pitch = self.gaze_to_pitch
-                self.gaze_to_yaw = (random(0, 200) - 100) * 0.1  # -10..10 deg
-                self.gaze_to_pitch = (random(0, 100) - 50) * 0.1  # -5..5 deg
-                self.gaze_interval = 3.0 + random(0, 200) * 0.01  # 3-5 s
+                self.gaze_to_yaw = (random.random() * 200 - 100) * 0.1  # -10..10 deg
+                self.gaze_to_pitch = (random.random() * 100 - 50) * 0.1  # -5..5 deg
+                self.gaze_interval = 3.0 + random.random() * 200 * 0.01  # 3-5 s
 
             elapsed_ratio = (now - self.gaze_start) / self.gaze_interval
-            eased = easeOutQuint(clamp(elapsed_ratio, 0.0, 1.0))
+            eased = ease_out_quint(clamp(elapsed_ratio, 0.0, 1.0))
             target_yaw = (self.gaze_from_yaw +
                           (self.gaze_to_yaw - self.gaze_from_yaw) * eased)
             target_pitch = (self.gaze_from_pitch +
