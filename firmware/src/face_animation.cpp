@@ -6,6 +6,7 @@
 #include "bloub_data.h"
 #include "bloub_engine.h"
 #include "bloub_raster.h"
+#include "simple_face.h"
 
 namespace {
 
@@ -127,6 +128,8 @@ FaceAnimation::FaceAnimation(DisplayManager* display)
     , m_cycleEnabled(false)
     , m_cycleBlockIndex(0)
     , m_cycleBlockStartSec(0.0)
+    , m_simpleFace(nullptr)
+    , m_useSimpleFace(true)
 {
 }
 
@@ -139,37 +142,14 @@ bool FaceAnimation::begin() {
     if (!m_display) return false;
     if (!m_display->getFramebuffer()) return false;
 
-    int width = m_display->width();
-    int height = m_display->height();
-    if (width > bloub::Rasterizer::kMaxWidth) width = bloub::Rasterizer::kMaxWidth;
-    if (height > bloub::Rasterizer::kMaxHeight) height = bloub::Rasterizer::kMaxHeight;
-    if (width <= 0 || height <= 0) return false;
-
-    const size_t bufferBytes = bloub::Rasterizer::bufferBytes(width, height);
-    const size_t subMaskBytes = bloub::Rasterizer::subMaskBytes(width, height);
-
-    m_engineMem = allocMemory(sizeof(bloub::BotEngine),
-                              MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT, m_engineMemCaps);
-    m_rasterMem = allocMemory(sizeof(bloub::Rasterizer),
-                              MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT, m_rasterMemCaps);
-    m_accum = static_cast<uint8_t*>(allocMemory(
-        bufferBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, m_accumCaps));
-    m_scratch = static_cast<uint8_t*>(allocMemory(
-        bufferBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, m_scratchCaps));
-    m_subMask = static_cast<uint8_t*>(allocMemory(
-        subMaskBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, m_subMaskCaps));
-
-    if (!m_engineMem || !m_rasterMem || !m_accum || !m_scratch || !m_subMask) {
-        releaseResources();
+    // Always create the lightweight SimpleFace renderer (no heap allocation).
+    m_simpleFace = new SimpleFace(m_display);
+    if (!m_simpleFace->begin()) {
+        delete m_simpleFace;
+        m_simpleFace = nullptr;
         return false;
     }
 
-    m_engine = new (m_engineMem) bloub::BotEngine(
-        kBallScalePx, bloub::StateId::Idle, bloub::ExpressionId::Neutre);
-    m_rasterizer = new (m_rasterMem) bloub::Rasterizer(
-        m_accum, m_scratch, m_subMask, width, height);
-    m_rasterWidth = m_rasterizer->width();
-    m_rasterHeight = m_rasterizer->height();
     m_ready = true;
 
     // Monotonic seconds extended across the 32-bit millis() wrap.
@@ -177,10 +157,10 @@ bool FaceAnimation::begin() {
     m_clockRollovers = 0;
     const double now = clockSeconds();
 
-    // Start like a fresh Bloub engine on idle+neutre.
-    m_engine->reset(bloub::StateId::Idle, now, false);
+    // Start like a fresh engine on idle+neutre using the lightweight renderer.
     m_legacyState = FaceState::IDLE;
     m_usingLegacyPreset = true;
+    m_useSimpleFace = true;
     m_lookActive = false;
     m_autoReturnPending = false;
     m_autoReturnStartSec = 0.0;
@@ -201,6 +181,10 @@ void FaceAnimation::releaseResources() {
     if (m_engine) {
         m_engine->~BotEngine();
         m_engine = nullptr;
+    }
+    if (m_simpleFace) {
+        delete m_simpleFace;
+        m_simpleFace = nullptr;
     }
     freeMemory(m_subMask, m_subMaskCaps);
     freeMemory(m_scratch, m_scratchCaps);
@@ -284,6 +268,29 @@ void FaceAnimation::setState(FaceState state) {
 }
 
 void FaceAnimation::applyLegacyState(FaceState state, double now) {
+    if (m_useSimpleFace) {
+        // Use the lightweight simple face renderer
+        m_simpleFace->setState(state);
+
+        m_legacyState = state;
+        m_usingLegacyPreset = true;
+        m_lookActive = false;
+
+        m_autoReturnPending = false;
+        m_autoReturnStartSec = 0.0;
+        m_autoReturnDurationSec = 0.0;
+        if (state == FaceState::WINK_LEFT || state == FaceState::WINK_RIGHT) {
+            m_autoReturnPending = true;
+            m_autoReturnStartSec = now;
+            m_autoReturnDurationSec = kWinkAutoReturnSec;
+        } else if (state == FaceState::DIZZY) {
+            m_autoReturnPending = true;
+            m_autoReturnStartSec = now;
+            m_autoReturnDurationSec = kDizzyAutoReturnSec;
+        }
+        return;
+    }
+
     if (!m_engine) return;
 
     bloub::StateId target = bloub::StateId::Idle;
@@ -397,12 +404,18 @@ void FaceAnimation::applyLegacyState(FaceState state, double now) {
 }
 
 void FaceAnimation::setBloubState(bloub::StateId state, bool mirror) {
-    if (!m_engine) return;
     if (static_cast<int>(state) < 0 ||
         static_cast<int>(state) >= static_cast<int>(bloub::StateId::Count)) {
         return;
     }
     const double now = clockSeconds();
+
+    // Ensure Bloub engine is allocated when switching to catalog states
+    if (!m_engine) {
+        ensureEngineAllocated(now);
+    }
+    if (!m_engine) return;
+
     if (m_lookActive) {
         m_engine->clearLook(now);
         m_lookActive = false;
@@ -414,15 +427,59 @@ void FaceAnimation::setBloubState(bloub::StateId state, bool mirror) {
     m_autoReturnDurationSec = 0.0;
     m_usingLegacyPreset = false;
     m_cycleEnabled = false;
+    m_useSimpleFace = false;
 }
 
 void FaceAnimation::setExpression(bloub::ExpressionId expression) {
+    if (m_useSimpleFace) {
+        m_simpleFace->setExpression(expression);
+        return;
+    }
     if (!m_engine) return;
     if (static_cast<int>(expression) < 0 ||
         static_cast<int>(expression) >= static_cast<int>(bloub::ExpressionId::Count)) {
         return;
     }
     m_engine->setExpression(expression, clockSeconds());
+}
+
+void FaceAnimation::ensureEngineAllocated(double now) {
+    if (m_engine) return;
+
+    int width = m_display->width();
+    int height = m_display->height();
+    if (width > bloub::Rasterizer::kMaxWidth) width = bloub::Rasterizer::kMaxWidth;
+    if (height > bloub::Rasterizer::kMaxHeight) height = bloub::Rasterizer::kMaxHeight;
+    if (width <= 0 || height <= 0) return;
+
+    const size_t bufferBytes = bloub::Rasterizer::bufferBytes(width, height);
+    const size_t subMaskBytes = bloub::Rasterizer::subMaskBytes(width, height);
+
+    m_engineMem = allocMemory(sizeof(bloub::BotEngine),
+                              MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT, m_engineMemCaps);
+    m_rasterMem = allocMemory(sizeof(bloub::Rasterizer),
+                              MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT, m_rasterMemCaps);
+    m_accum = static_cast<uint8_t*>(allocMemory(
+        bufferBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, m_accumCaps));
+    m_scratch = static_cast<uint8_t*>(allocMemory(
+        bufferBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, m_scratchCaps));
+    m_subMask = static_cast<uint8_t*>(allocMemory(
+        subMaskBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, m_subMaskCaps));
+
+    if (!m_engineMem || !m_rasterMem || !m_accum || !m_scratch || !m_subMask) {
+        releaseResources();
+        return;
+    }
+
+    m_engine = new (m_engineMem) bloub::BotEngine(
+        kBallScalePx, bloub::StateId::Idle, bloub::ExpressionId::Neutre);
+    m_rasterizer = new (m_rasterMem) bloub::Rasterizer(
+        m_accum, m_scratch, m_subMask, width, height);
+    m_rasterWidth = m_rasterizer->width();
+    m_rasterHeight = m_rasterizer->height();
+
+    // Initialize engine state to match current legacy state
+    m_engine->reset(bloub::StateId::Idle, now, false);
 }
 
 void FaceAnimation::setCycleEnabled(bool enabled) {
@@ -555,35 +612,37 @@ void FaceAnimation::render() {
 }
 
 void FaceAnimation::renderAt(double now) {
-    if (!m_ready || !m_engine || !m_rasterizer || !m_display) return;
+    if (!m_ready || !m_display) return;
     uint16_t* framebuffer = m_display->getFramebuffer();
     if (!framebuffer) return;
 
     const uint32_t t0 = micros();
-    const bloub::BotFrame& frame = m_engine->sample(now);
-    const uint32_t t1 = micros();
 
-    // Reduce arc supersampling for simple states to save CPU.
-    // Orbit has 6 overlapping rings → keep 4x4. Play/comet/swirl have
-    // 3-4 arcs → 2x2 is sufficient. All other states have no arcs.
-    bloub::StateId st = m_engine->state();
-    if (st == bloub::StateId::Orbit) {
-        m_rasterizer->setArcSamplesPerAxis(4);
+    if (m_useSimpleFace) {
+        m_simpleFace->renderAt(now);
     } else {
-        m_rasterizer->setArcSamplesPerAxis(2);
+        if (!m_engine || !m_rasterizer) return;
+
+        const bloub::BotFrame& frame = m_engine->sample(now);
+
+        // Reduce arc supersampling for simple states to save CPU.
+        // Orbit has 6 overlapping rings → keep 4x4. Play/comet/swirl have
+        // 3-4 arcs → 2x2 is sufficient. All other states have no arcs.
+        bloub::StateId st = m_engine->state();
+        if (st == bloub::StateId::Orbit) {
+            m_rasterizer->setArcSamplesPerAxis(4);
+        } else {
+            m_rasterizer->setArcSamplesPerAxis(2);
+        }
+
+        m_rasterizer->render(frame, m_engine->scale());
+        m_rasterizer->writeRgb565(framebuffer, m_display->width(),
+                                  kRgb565White, kRgb565Black);
     }
 
-    m_rasterizer->render(frame, m_engine->scale());
-    const uint32_t t2 = micros();
+    const uint32_t t1 = micros();
 
-    m_rasterizer->writeRgb565(framebuffer, m_display->width(),
-                              kRgb565White, kRgb565Black);
-
-    Serial.print(F("FACE_TIMING engine="));
+    Serial.print(F("FACE_TIMING total="));
     Serial.print(t1 - t0);
-    Serial.print(F("us raster="));
-    Serial.print(t2 - t1);
-    Serial.print(F("us total="));
-    Serial.print(t2 - t0);
     Serial.println(F("us"));
 }

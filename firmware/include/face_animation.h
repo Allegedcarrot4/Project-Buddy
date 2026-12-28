@@ -13,6 +13,8 @@ class BotEngine;
 class Rasterizer;
 }
 
+class SimpleFace;
+
 /**
  * FaceState - legacy Project-Buddy face states.
  *
@@ -105,6 +107,17 @@ public:
     /** True when the default catalog cycle is running. */
     bool cycleEnabled() const { return m_cycleEnabled; }
 
+    /** Enable/disable the lightweight software renderer for legacy states.
+     * When enabled, the lightweight Bloub-free SimpleFace renderer is used
+     * instead of the full Bloub engine + rasterizer, saving ~3.5 MB PSRAM
+     * and significant CPU. Hidden catalog states (orbit, burst, comet, swirl)
+     * are not available in simple mode.
+     */
+    void setSimpleMode(bool enabled);
+
+    /** True when the lightweight simple face renderer is active. */
+    bool simpleModeEnabled() const { return m_useSimpleFace; }
+
     /**
      * Applies one console command line (same vocabulary as the serial console
      * and laptop simulator): a legacy/Bloub state name, an expression name, or
@@ -137,6 +150,7 @@ private:
     DisplayManager* m_display;
     bloub::BotEngine* m_engine;
     bloub::Rasterizer* m_rasterizer;
+    SimpleFace* m_simpleFace;
 
     void* m_engineMem;
     void* m_rasterMem;
@@ -169,7 +183,13 @@ private:
     int m_cycleBlockIndex;
     double m_cycleBlockStartSec;
 
+    // Lightweight face renderer for legacy states (avoids Bloub engine cost).
+    bool m_useSimpleFace;
+
     void advanceCycle(double now);
-};
+
+    // Lazily allocate the full Bloub engine/rasterizer when catalog states
+    // are needed. Called from setBloubState().
+    void ensureEngineAllocated(double now);
 
 #endif // FACE_ANIMATION_H
