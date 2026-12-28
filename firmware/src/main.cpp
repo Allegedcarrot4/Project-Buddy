@@ -241,7 +241,12 @@ void loop() {
         g_lastFrameMs = now;
         if (g_face) {
             g_face->update();
+            const uint32_t t0 = micros();
             g_display->flush();
+            const uint32_t t1 = micros();
+            Serial.print(F("FACE_TIMING flush="));
+            Serial.print(t1 - t0);
+            Serial.println(F("us"));
         }
     }
 }

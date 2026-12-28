@@ -559,7 +559,9 @@ void FaceAnimation::renderAt(double now) {
     uint16_t* framebuffer = m_display->getFramebuffer();
     if (!framebuffer) return;
 
+    const uint32_t t0 = micros();
     const bloub::BotFrame& frame = m_engine->sample(now);
+    const uint32_t t1 = micros();
 
     // Reduce arc supersampling for simple states to save CPU.
     // Orbit has 6 overlapping rings → keep 4x4. Play/comet/swirl have
@@ -572,6 +574,16 @@ void FaceAnimation::renderAt(double now) {
     }
 
     m_rasterizer->render(frame, m_engine->scale());
+    const uint32_t t2 = micros();
+
     m_rasterizer->writeRgb565(framebuffer, m_display->width(),
                               kRgb565White, kRgb565Black);
+
+    Serial.print(F("FACE_TIMING engine="));
+    Serial.print(t1 - t0);
+    Serial.print(F("us raster="));
+    Serial.print(t2 - t1);
+    Serial.print(F("us total="));
+    Serial.print(t2 - t0);
+    Serial.println(F("us"));
 }
