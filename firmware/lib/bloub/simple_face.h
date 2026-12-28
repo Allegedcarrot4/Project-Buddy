@@ -9,55 +9,46 @@
 #include "display_manager.h"
 
 /**
- * SimpleFace - Lightweight monochrome robot face for the ESP32-S3.
+ * SimpleFace - Lightweight monochrome robot face renderer using pre-rendered
+ * frames from SPIFFS/LittleFS.
  *
- * Renders a white circle body with pill eyes using only PSRAM framebuffer
- * writes (no coverage accumulator, no sub-sampling, no arc rasterizer).
- * Optimized for 25-60 FPS on ESP32-S3 @ 240 MHz with plenty of CPU headroom
- * for Wi-Fi, I2S audio, and touch input.
+ * Reads 1-bit Bayer-dithered frames from SPIFFS and pushes them to the
+ * DisplayManager framebuffer at a configurable frame rate. Supports legacy
+ * Project-Buddy face states with blink, gaze drift, and auto-return timers.
  *
- * Supported states (mapped from legacy FaceState):
- *   IDLE        -> white circle, neutre eyes, natural blinking + gaze drift
- *   BLINK       -> eyes held closed
- *   WINK_LEFT   -> left eye winks (auto-returns to IDLE after 1.6 s)
- *   WINK_RIGHT  -> right eye winks (auto-returns to IDLE after 1.6 s)
- *   DIZZY       -> simplified orbit (slow spin, returns to IDLE after 3.4 s)
- *   LOOK_*      -> idle + absolute look target
- *   LISTENING   -> idle + attentif expression
- *   THINKING    -> thinking expression (narrowed, drifting gaze)
- *   SPEAKING    -> idle + heureux expression
- *   ERROR       -> alert expression (narrowed eyes)
+ * Frame format: 1-bit Bayer-dithered, 320×172 = 6,880 bytes per frame.
+ * Files stored as: /face_assets/<expression>/frame_NNN.bin
  *
- * No arcs, no dots, no complex silhouettes, no sub-sampling. Pure white
- * circle + black pill eyes on black background.
+ * Frame storage: ~6.9 KB per frame. 16 expressions × 52 frames × 6,880 B
+ * = ~5.7 MB total, fits easily in ESP32-S3 flash.
  */
 class SimpleFace {
 public:
-    SimpleFace(DisplayManager* display);
+    explicit SimpleFace(DisplayManager* display);
     ~SimpleFace();
 
     SimpleFace(const SimpleFace&) = delete;
     SimpleFace& operator=(const SimpleFace&) = delete;
 
-    /** Allocates nothing on heap; uses DisplayManager framebuffer directly. */
+    /** Initialize SPIFFS and load the default idle frame. */
     bool begin();
 
-    /** Advances blink/look/gaze timers and renders one frame at millis(). */
+    /** Advance blink/gaze/auto-return timers and render next frame if due. */
     void update(double now);
 
-    /** Renders one frame at millis() without advancing timers. */
-    void render();
+    /** Render the current frame to the DisplayManager framebuffer. */
+    void renderAt(double now);
 
     /** Select one of the 13 legacy states using the mapping documented above. */
     void setState(FaceState state);
 
-    /** Select any Bloub expression ID. */
+    /** Select any Bloub expression ID (loads corresponding frames). */
     void setExpression(bloub::ExpressionId expr);
 
     /** Hold the eyes closed (or release) using Bloub's blink lid curve. */
     void setBlinkHold(bool hold, double now);
 
-    /** Apply an absolute Bloub look target (mix=1 overrides pose direction). */
+    /** Apply an absolute Bloub look target. */
     void setLook(double yaw, double pitch, double mix, double now);
     void clearLook(double now);
 
@@ -69,39 +60,25 @@ public:
     bool autoReturnPending() const { return m_autoReturnPending; }
 
 private:
-    // ---------- rendering ----------
-    void renderFace(double now);
-    void drawBody();
-    void drawEye(double cx, double cy, double w, double h, double lid, double tilt);
-    void fillPill(double cx, double cy, double w, double h, uint16_t color);
-    void fillCircle(uint16_t cx, uint16_t cy, uint16_t r, uint16_t color);
-
-    // ---------- animation ----------
-    void updateBlink(double now);
-    void updateGaze(double now);
-    void updateExpressionGeometry();
-
-    // ---------- state ----------
     DisplayManager* m_display;
 
     FaceState m_legacyState = FaceState::IDLE;
     bloub::ExpressionId m_expr = bloub::ExpressionId::Neutre;
 
+    // Frame playback state
+    int m_currentFrame = 0;
+    int m_frameCount = 0;
+    uint32_t m_framePeriodMs = 66;   // ~15 FPS
+    uint32_t m_lastFrameMs = 0;
+    uint16_t* m_frameBuffer = nullptr;  // Cached current frame in PSRAM
+
     // Blink
     double m_blinkLid = 1.0;      // 1.0 = open, 0.0 = closed
     double m_blinkPhase = -10.0;  // time when current blink started
     double m_blinkInterval = 3.0; // seconds between blinks
+    bool m_blinkHeld = false;
     double m_blinkHoldLid = 1.0;
     double m_blinkHoldAt = -10.0;
-    bool m_blinkHeld = false;
-
-    // Look target
-    double m_lookYaw = 0.0;
-    double m_lookPitch = 0.0;
-    double m_lookMix = 0.0;
-    double m_lookAt = -10.0;
-    double m_lookMorph = 0.24;
-    bool m_lookActive = false;
 
     // Idle gaze drift
     double m_gazeFromYaw = 0.0;
@@ -116,18 +93,19 @@ private:
     double m_autoReturnStartSec = 0.0;
     double m_autoReturnDurationSec = 0.0;
 
-    // Eye geometry (in units of face radius)
-    double m_eyeW = 0.186;
-    double m_eyeH = 0.412;
-    double m_eyeTiltL = 0.0;
-    double m_eyeTiltR = 0.0;
+    void loadFrame(int index);
+    void loadFrameAtPath(const char* path);
+    void drawEye(double cx, double cy, double w, double h, double lid,
+                 double tilt);
+    void fillPill(uint16_t cx, uint16_t cy, uint16_t w, uint16_t h,
+                  uint16_t color);
+    void fillCircle(uint16_t cx, uint16_t cy, uint16_t r, uint16_t color);
 
-    // Face geometry
     static constexpr double kFaceRadiusPx = 70.0;
     static constexpr double kFaceCenterX = 160.0;
     static constexpr double kFaceCenterY = 86.0;
     static constexpr double kEyeSep = 0.53;   // fraction of face radius
-    static constexpr double kEyeClosedHeight = 0.057; // fraction of face radius
+    static constexpr double kEyeClosedHeight = 0.057;  // fraction of face radius
 };
 
 #endif // SIMPLE_FACE_H

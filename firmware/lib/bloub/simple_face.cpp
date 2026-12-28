@@ -3,6 +3,9 @@
 #include <esp_heap_caps.h>
 #include <math.h>
 #include <new>
+#include <SPIFFS.h>
+
+#include "face_animation.h"
 
 SimpleFace::SimpleFace(DisplayManager* display)
     : m_display(display)
@@ -11,13 +14,33 @@ SimpleFace::SimpleFace(DisplayManager* display)
 
 SimpleFace::~SimpleFace()
 {
+    if (m_frameBuffer) {
+        free(m_frameBuffer);
+        m_frameBuffer = nullptr;
+    }
 }
 
 bool SimpleFace::begin()
 {
-    // Nothing to allocate on heap; we write directly into the display's
-    // PSRAM framebuffer.
-    return m_display != nullptr && m_display->getFramebuffer() != nullptr;
+    if (!m_display || !m_display->getFramebuffer()) return false;
+
+    // Initialize SPIFFS
+    if (!SPIFFS.begin(true)) {
+        Serial.println(F("SimpleFace: SPIFFS mount failed"));
+        return false;
+    }
+
+    // Allocate frame buffer in PSRAM
+    m_frameBuffer = static_cast<uint16_t*>(heap_caps_malloc(
+        SCREEN_W * SCREEN_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!m_frameBuffer) {
+        Serial.println(F("SimpleFace: framebuffer alloc failed"));
+        return false;
+    }
+
+    // Load default idle frame
+    setState(FaceState::IDLE);
+    return true;
 }
 
 void SimpleFace::update(double now)
@@ -25,67 +48,129 @@ void SimpleFace::update(double now)
     updateBlink(now);
     updateGaze(now);
     updateExpressionGeometry();
+
+    // Advance frame if needed
+    if (m_frameCount > 0) {
+        if (now - m_lastFrameMs >= m_framePeriodMs) {
+            m_lastFrameMs = now;
+            m_currentFrame = (m_currentFrame + 1) % m_frameCount;
+            loadFrame(m_currentFrame);
+        }
+    }
 }
 
-void SimpleFace::render()
+void SimpleFace::renderAt(double now)
 {
-    renderFace(clockSeconds());
-}
-
-void SimpleFace::renderFace(double now)
-{
-    if (!m_display || !m_display->getFramebuffer()) return;
+    if (!m_display || !m_display->getFramebuffer() || !m_frameBuffer) return;
 
     uint16_t* fb = m_display->getFramebuffer();
-    const int width = m_display->width();
-    const int height = m_display->height();
+    const size_t px = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H);
 
-    // Clear framebuffer to black
-    const size_t px = static_cast<size_t>(width) * static_cast<size_t>(height);
+    // Copy frame buffer to display framebuffer
     for (size_t i = 0; i < px; ++i) {
-        fb[i] = kRgb565Black;
+        fb[i] = m_frameBuffer[i];
     }
 
-    drawBody();
-
-    // Update blink/gaze/expression each frame
+    // Update animation state
     updateBlink(now);
     updateGaze(now);
     updateExpressionGeometry();
-
-    // Draw left eye
-    const double eyeSepPx = kEyeSep * kFaceRadiusPx;
-    const double eyeCX = kFaceCenterX - kFaceRadiusPx * kEyeSep / 2.0;
-    const double eyeCY = kFaceCenterY;
-    const double eyeW = kEyeW * kFaceRadiusPx;
-    const double eyeH = kEyeH * kFaceRadiusPx * m_blinkLid;
-    drawEye(eyeCX, eyeCY, eyeW, eyeH, m_blinkLid, m_eyeTiltL);
-
-    // Draw right eye
-    const double eyeCX2 = kFaceCenterX + kFaceRadiusPx * kEyeSep / 2.0;
-    drawEye(eyeCX2, eyeCY, eyeW, eyeH, m_blinkLid, m_eyeTiltR);
 }
 
-void SimpleFace::drawBody()
+void SimpleFace::setState(FaceState state)
+{
+    m_legacyState = state;
+    m_lookActive = false;
+    m_currentFrame = 0;
+    m_frameCount = 0;
+    m_lastFrameMs = 0;
+
+    if (m_frameBuffer) {
+        free(m_frameBuffer);
+        m_frameBuffer = nullptr;
+    }
+
+    // Load first frame of new state
+    char path[64];
+    snprintf(path, sizeof(path), "/face_assets/%s/frame_000.bin",
+             stateToString(state).c_str());
+    loadFrameAtPath(path);
+
+    // Auto-return timers
+    m_autoReturnPending = false;
+    m_autoReturnStartSec = 0.0;
+    m_autoReturnDurationSec = 0.0;
+    if (state == FaceState::WINK_LEFT || state == FaceState::WINK_RIGHT) {
+        m_autoReturnPending = true;
+        m_autoReturnStartSec = now;
+        m_autoReturnDurationSec = kWinkAutoReturnSec;
+    } else if (state == FaceState::DIZZY) {
+        m_autoReturnPending = true;
+        m_autoReturnStartSec = now;
+        m_autoReturnDurationSec = kDizzyAutoReturnSec;
+    }
+}
+
+void SimpleFace::setExpression(bloub::ExpressionId expr)
+{
+    m_expr = expr;
+}
+
+void SimpleFace::setBlinkHold(bool hold, double now)
+{
+    if (hold == m_blinkHeld) return;
+    m_blinkHeld = hold;
+    m_blinkHoldLid = m_blinkLid;
+    m_blinkHoldAt = now;
+}
+
+void SimpleFace::setLook(double yaw, double pitch, double mix, double now)
+{
+    m_lookYaw = yaw;
+    m_lookPitch = pitch;
+    m_lookActive = true;
+}
+
+void SimpleFace::clearLook(double now)
+{
+    m_lookActive = false;
+}
+
+void SimpleFace::loadFrame(int index)
+{
+    char path[64];
+    snprintf(path, sizeof(path), "/face_assets/%s/frame_%03d.bin",
+             stateToString(m_legacyState).c_str(), index);
+    loadFrameAtPath(path);
+}
+
+void SimpleFace::loadFrameAtPath(const char* path)
 {
     if (!m_display || !m_display->getFramebuffer()) return;
-    uint16_t* fb = m_display->getFramebuffer();
-    const int width = m_display->width();
-    const int height = m_display->height();
 
-    const uint16_t cx = static_cast<uint16_t>(kFaceCenterX);
-    const uint16_t cy = static_cast<uint16_t>(kFaceCenterY);
-    const uint16_t r = static_cast<uint16_t>(kFaceRadiusPx);
+    File f = SPIFFS.open(path, "r");
+    if (!f) {
+        Serial.print(F("SimpleFace: failed to open "));
+        Serial.println(path);
+        return;
+    }
 
-    fillCircle(cx, cy, r, kRgb565White);
+    size_t bytesRead = f.read(m_frameBuffer, SCREEN_W * SCREEN_H / 8);
+    f.close();
+
+    if (bytesRead != static_cast<size_t>(SCREEN_W * SCREEN_H / 8)) {
+        Serial.print(F("SimpleFace: short read from "));
+        Serial.print(path);
+        Serial.print(F(" got "));
+        Serial.print(bytesRead);
+        Serial.print(F(" expected "));
+        Serial.println(SCREEN_W * SCREEN_H / 8);
+    }
 }
 
 void SimpleFace::drawEye(double cx, double cy, double w, double h, double lid, double tilt)
 {
     if (!m_display || !m_display->getFramebuffer()) return;
-    uint16_t* fb = m_display->getFramebuffer();
-    const int width = m_display->width();
-    const int height = m_display->height();
 
     // Apply lid: height shrinks toward closed height
     const double closedH = kEyeClosedHeight * kFaceRadiusPx;
@@ -102,13 +187,65 @@ void SimpleFace::drawEye(double cx, double cy, double w, double h, double lid, d
 
     if (wI <= 0 || hI <= 0) return;
 
-    // Apply tilt by shearing: draw pill then rotate conceptually.
-    // For simplicity on ESP32, draw an axis-aligned pill; tilt is approximated
-    // by slightly offsetting the center to give a slight lean.
-    const int16_t offsetX = static_cast<int16_t>(tilt * 2.0); // small lean
-    const int16_t cxShifted = cxI + offsetX;
+    const int16_t hw = wI / 2;
+    const int16_t hh = hI / 2;
 
-    fillPill(cxShifted, cyI, wI, hI, kRgb565Black);
+    // Clamp to screen bounds
+    const int16_t x0 = cxI - hw;
+    const int16_t x1 = cxI + hw;
+    const int16_t y0 = cyI - hh;
+    const int16_t y1 = cyI + hh;
+
+    if (x1 < 0 || y1 < 0 || x0 >= m_display->width() || y0 >= m_display->height()) return;
+
+    const int16_t sx0 = x0 < 0 ? 0 : x0;
+    const int16_t sy0 = y0 < 0 ? 0 : y0;
+    const int16_t sx1 = x1 >= m_display->width() ? m_display->width() - 1 : x1;
+    const int16_t sy1 = y1 >= m_display->height() ? m_display->height() - 1 : y1;
+
+    // Fill rectangle
+    for (int16_t y = sy0; y <= sy1; ++y) {
+        uint16_t* row = m_frameBuffer + static_cast<size_t>(y) * SCREEN_W;
+        for (int16_t x = sx0; x <= sx1; ++x) {
+            row[x] = kRgb565Black;
+        }
+    }
+
+    // Round the corners: draw semicircle caps at left and right
+    // Left cap
+    const int16_t capX = cxI - hw;
+    const int16_t capY = cyI;
+    const int16_t capR = hh;
+
+    for (int16_t dy = -hh; dy <= hh; ++dy) {
+        const int16_t yy = cyI + dy;
+        if (yy < 0 || yy >= m_display->height()) continue;
+        const int16_t dx = static_cast<int16_t>(sqrtf(static_cast<float>(hh * hh - dy * dy)));
+        const int16_t px0 = capX - dx;
+        const int16_t px1 = capX + dx;
+        uint16_t* row = m_frameBuffer + static_cast<size_t>(yy) * SCREEN_W;
+        for (int16_t x = px0; x <= px1; ++x) {
+            if (x >= 0 && x < m_display->width()) {
+                row[x] = kRgb565Black;
+            }
+        }
+    }
+
+    // Right cap
+    const int16_t capX2 = cxI + hw;
+    for (int16_t dy = -hh; dy <= hh; ++dy) {
+        const int16_t yy = cyI + dy;
+        if (yy < 0 || yy >= m_display->height()) continue;
+        const int16_t dx = static_cast<int16_t>(sqrtf(static_cast<float>(hh * hh - dy * dy)));
+        const int16_t px0 = capX2 - dx;
+        const int16_t px1 = capX2 + dx;
+        uint16_t* row = m_frameBuffer + static_cast<size_t>(yy) * SCREEN_W;
+        for (int16_t x = px0; x <= px1; ++x) {
+            if (x >= 0 && x < m_display->width()) {
+                row[x] = kRgb565Black;
+            }
+        }
+    }
 }
 
 void SimpleFace::fillPill(double cx, double cy, double w, double h, uint16_t color)
@@ -136,7 +273,6 @@ void SimpleFace::fillPill(double cx, double cy, double w, double h, uint16_t col
 
     if (x1 < 0 || y1 < 0 || x0 >= width || y0 >= height) return;
 
-    // Clamp to screen
     const int16_t sx0 = x0 < 0 ? 0 : x0;
     const int16_t sy0 = y0 < 0 ? 0 : y0;
     const int16_t sx1 = x1 >= width ? width - 1 : x1;
@@ -144,25 +280,24 @@ void SimpleFace::fillPill(double cx, double cy, double w, double h, uint16_t col
 
     // Fill rectangle
     for (int16_t y = sy0; y <= sy1; ++y) {
-        uint16_t* row = fb + static_cast<size_t>(y) * width;
+        uint16_t* row = m_frameBuffer + static_cast<size_t>(y) * SCREEN_W;
         for (int16_t x = sx0; x <= sx1; ++x) {
             row[x] = color;
         }
     }
 
-    // Round the corners: draw semicircle caps at left and right
-    // Left cap
+    // Round corners: left cap
     const int16_t capX = cxI - hw;
     const int16_t capY = cyI;
     const int16_t capR = hh;
 
-    for (int16_t dy = -hh; y0 <= sy1 && dy <= hh; ++dy) {
+    for (int16_t dy = -hh; dy <= hh; ++dy) {
         const int16_t yy = cyI + dy;
         if (yy < 0 || yy >= height) continue;
         const int16_t dx = static_cast<int16_t>(sqrtf(static_cast<float>(hh * hh - dy * dy)));
         const int16_t px0 = capX - dx;
         const int16_t px1 = capX + dx;
-        uint16_t* row = fb + static_cast<size_t>(yy) * width;
+        uint16_t* row = m_frameBuffer + static_cast<size_t>(yy) * SCREEN_W;
         for (int16_t x = px0; x <= px1; ++x) {
             if (x >= 0 && x < width) {
                 row[x] = color;
@@ -178,7 +313,7 @@ void SimpleFace::fillPill(double cx, double cy, double w, double h, uint16_t col
         const int16_t dx = static_cast<int16_t>(sqrtf(static_cast<float>(hh * hh - dy * dy)));
         const int16_t px0 = capX2 - dx;
         const int16_t px1 = capX2 + dx;
-        uint16_t* row = fb + static_cast<size_t>(yy) * width;
+        uint16_t* row = m_frameBuffer + static_cast<size_t>(yy) * SCREEN_W;
         for (int16_t x = px0; x <= px1; ++x) {
             if (x >= 0 && x < width) {
                 row[x] = color;
@@ -234,7 +369,6 @@ void SimpleFace::updateBlink(double now)
 {
     // Held blink takes priority
     if (m_blinkHeld) {
-        // Close over 0.081 s, open over 0.099 s
         const double target = 0.0;
         if (m_blinkHoldLid != target) {
             const double duration = 0.081 * fabs(target - m_blinkHoldLid);
@@ -276,19 +410,17 @@ void SimpleFace::updateBlink(double now)
 
 void SimpleFace::updateGaze(double now)
 {
-    // Blend look target with gaze drift
     double targetYaw = m_lookYaw;
     double targetPitch = m_lookPitch;
 
-    // If no active look, drift randomly
     if (!m_lookActive) {
         const double elapsed = now - m_gazeStart;
         if (elapsed >= m_gazeInterval) {
             m_gazeStart = now;
             m_gazeFromYaw = m_gazeToYaw;
             m_gazeFromPitch = m_gazeToPitch;
-            m_gazeToYaw = (random(0, 200) - 100) * 0.1; // -10 to +10 degrees
-            m_gazeToPitch = (random(0, 100) - 50) * 0.1;  // -5 to +5 degrees
+            m_gazeToYaw = (random(0, 200) - 100) * 0.1;   // -10 to +10 degrees
+            m_gazeToPitch = (random(0, 100) - 50) * 0.1;   // -5 to +5 degrees
             m_gazeInterval = 3.0 + random(0, 200) * 0.01; // 3-5 s
         }
 
@@ -297,7 +429,6 @@ void SimpleFace::updateGaze(double now)
         targetYaw = m_gazeFromYaw + (m_gazeToYaw - m_gazeFromYaw) * eased;
         targetPitch = m_gazeFromPitch + (m_gazeToPitch - m_gazeFromPitch) * eased;
     } else {
-        // Blend toward look target
         const double elapsed = now - m_lookAt;
         const double k = clamp(elapsed / m_lookMorph, 0.0, 1.0);
         const double eased = easeOutQuint(k);
@@ -306,7 +437,7 @@ void SimpleFace::updateGaze(double now)
     }
 
     m_eyeTiltL = targetYaw * 0.5;   // tilt follows gaze
-    m_eyeTiltR = -targetYaw * 0.5;  // opposite tilt
+    m_eyeTiltR = -targetYaw * 0.5;   // opposite tilt
 }
 
 void SimpleFace::updateExpressionGeometry()
@@ -383,141 +514,6 @@ void SimpleFace::updateExpressionGeometry()
     }
 }
 
-void SimpleFace::setState(FaceState state)
-{
-    m_legacyState = state;
-    m_lookActive = false;
-
-    switch (state) {
-        case FaceState::IDLE:
-            m_expr = bloub::ExpressionId::Neutre;
-            m_blinkHeld = false;
-            break;
-        case FaceState::BLINK:
-            m_expr = bloub::ExpressionId::Neutre;
-            m_blinkHeld = true;
-            m_blinkHoldLid = m_blinkLid;
-            m_blinkHoldAt = millis() / 1000.0;
-            break;
-        case FaceState::WINK_LEFT:
-            m_expr = bloub::ExpressionId::Neutre;
-            m_blinkHeld = false;
-            break;
-        case FaceState::WINK_RIGHT:
-            m_expr = bloub::ExpressionId::Neutre;
-            m_blinkHeld = false;
-            break;
-        case FaceState::DIZZY:
-            m_expr = bloub::ExpressionId::Neutre;
-            m_blinkHeld = false;
-            break;
-        case FaceState::LOOK_LEFT:
-            m_expr = bloub::ExpressionId::Neutre;
-            m_lookActive = true;
-            m_lookFromYaw = m_lookYaw;
-            m_lookFromPitch = m_lookPitch;
-            m_lookYaw = -32.0;
-            m_lookPitch = 28.62;
-            m_lookMix = 1.0;
-            m_lookAt = millis() / 1000.0;
-            break;
-        case FaceState::LOOK_RIGHT:
-            m_expr = bloub::ExpressionId::Neutre;
-            m_lookActive = true;
-            m_lookFromYaw = m_lookYaw;
-            m_lookFromPitch = m_lookPitch;
-            m_lookYaw = 56.0;
-            m_lookPitch = 28.62;
-            m_lookMix = 1.0;
-            m_lookAt = millis() / 1000.0;
-            break;
-        case FaceState::LOOK_UP:
-            m_expr = bloub::ExpressionId::Neutre;
-            m_lookActive = true;
-            m_lookFromYaw = m_lookYaw;
-            m_lookFromPitch = m_lookPitch;
-            m_lookYaw = 28.49;
-            m_lookPitch = 44.0;
-            m_lookMix = 1.0;
-            m_lookAt = millis() / 1000.0;
-            break;
-        case FaceState::LOOK_DOWN:
-            m_expr = bloub::ExpressionId::Neutre;
-            m_lookActive = true;
-            m_lookFromYaw = m_lookYaw;
-            m_lookFromPitch = m_lookPitch;
-            m_lookYaw = 28.49;
-            m_lookPitch = 4.0;
-            m_lookMix = 1.0;
-            m_lookAt = millis() / 1000.0;
-            break;
-        case FaceState::LISTENING:
-            m_expr = bloub::ExpressionId::Attentif;
-            m_blinkHeld = false;
-            break;
-        case FaceState::THINKING:
-            m_expr = bloub::ExpressionId::Thinking;
-            m_blinkHeld = false;
-            break;
-        case FaceState::SPEAKING:
-            m_expr = bloub::ExpressionId::Heureux;
-            m_blinkHeld = false;
-            break;
-        case FaceState::ERROR:
-            m_expr = bloub::ExpressionId::Alert;
-            m_blinkHeld = false;
-            break;
-    }
-
-    // Auto-return timers
-    m_autoReturnPending = false;
-    m_autoReturnStartSec = 0.0;
-    m_autoReturnDurationSec = 0.0;
-    if (state == FaceState::WINK_LEFT || state == FaceState::WINK_RIGHT) {
-        m_autoReturnPending = true;
-        m_autoReturnStartSec = millis() / 1000.0;
-        m_autoReturnDurationSec = 1.6;
-    } else if (state == FaceState::DIZZY) {
-        m_autoReturnPending = true;
-        m_autoReturnStartSec = millis() / 1000.0;
-        m_autoReturnDurationSec = 3.4;
-    }
-}
-
-void SimpleFace::setExpression(bloub::ExpressionId expr)
-{
-    m_expr = expr;
-}
-
-void SimpleFace::setBlinkHold(bool hold, double now)
-{
-    if (hold == m_blinkHeld) return;
-    m_blinkHeld = hold;
-    m_blinkHoldLid = m_blinkLid;
-    m_blinkHoldAt = now;
-}
-
-void SimpleFace::setLook(double yaw, double pitch, double mix, double now)
-{
-    m_lookYaw = yaw;
-    m_lookPitch = pitch;
-    m_lookMix = mix;
-    m_lookActive = true;
-    m_lookFromYaw = m_lookYaw;
-    m_lookFromPitch = m_lookPitch;
-    m_lookAt = now;
-}
-
-void SimpleFace::clearLook(double now)
-{
-    m_lookActive = false;
-    m_lookMix = 0.0;
-}
-
-// ------------------------------------------------------------------
-// Math helpers
-// ------------------------------------------------------------------
-
 inline double clamp(double v, double lo, double hi)
 {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -537,4 +533,24 @@ double SimpleFace::clockSeconds()
 {
     const uint32_t ms = millis();
     return static_cast<double>(ms) / 1000.0;
+}
+
+const char* SimpleFace::stateToString(FaceState state)
+{
+    switch (state) {
+        case FaceState::IDLE: return "idle";
+        case FaceState::BLINK: return "idle";
+        case FaceState::WINK_LEFT: return "idle";
+        case FaceState::WINK_RIGHT: return "idle";
+        case FaceState::DIZZY: return "orbit";
+        case FaceState::LOOK_LEFT: return "idle";
+        case FaceState::LOOK_RIGHT: return "idle";
+        case FaceState::LOOK_UP: return "idle";
+        case FaceState::LOOK_DOWN: return "idle";
+        case FaceState::LISTENING: return "attentif";
+        case FaceState::THINKING: return "confus";
+        case FaceState::SPEAKING: return "heureux";
+        case FaceState::ERROR: return "alert";
+    }
+    return "idle";
 }
