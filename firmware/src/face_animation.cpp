@@ -248,11 +248,23 @@ bloub::StateId FaceAnimation::bloubState() const {
 }
 
 bloub::ExpressionId FaceAnimation::expression() const {
-    return m_engine ? m_engine->expression() : bloub::ExpressionId::Neutre;
+    if (m_useSimpleFace) return m_simpleFace->expression();
+    if (!m_engine) return bloub::ExpressionId::Neutre;
+    return m_engine->expression();
 }
 
 bool FaceAnimation::blinkHeld() const {
+    if (m_useSimpleFace) return m_simpleFace->blinkHeld();
     return m_engine ? m_engine->blinkHeld() : false;
+}
+
+uint32_t FaceAnimation::frameRateHintMs(double now) const {
+    if (m_useSimpleFace) {
+        // Simple face renderer is cheap; always 60 FPS
+        return 16;
+    }
+    if (m_engine) return m_engine->frameRateHintMs(now);
+    return 16;
 }
 
 const char* FaceAnimation::currentStateName() const {

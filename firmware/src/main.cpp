@@ -235,9 +235,11 @@ void loop() {
         }
     }
 
-    // ~60 FPS non-blocking frame pacing: advance auto-return timers and render.
+    // Non-blocking frame pacing with adaptive rate:
+    // 60 FPS (16 ms) during morphs/blinks/orbit, 10 FPS (100 ms) for static states.
     uint32_t now = millis();
-    if (now - g_lastFrameMs >= kFramePeriodMs) {
+    uint32_t framePeriodMs = g_face ? g_face->frameRateHintMs(now) : kFramePeriodMs;
+    if (now - g_lastFrameMs >= framePeriodMs) {
         g_lastFrameMs = now;
         if (g_face) {
             g_face->update();

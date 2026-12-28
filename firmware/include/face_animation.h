@@ -138,6 +138,12 @@ public:
     bool blinkHeld() const;
     bool autoReturnPending() const { return m_autoReturnPending; }
 
+    // Returns the recommended frame period in milliseconds based on current
+    // animation state. 16 ms (60 FPS) during morphs/blinks/orbit, 100 ms
+    // (10 FPS) for static held states. Call each loop iteration to pace
+    // rendering and save CPU/battery.
+    uint32_t frameRateHintMs(double now) const;
+
     static const char* legacyStateName(FaceState state);
     static bool legacyStateFromName(const char* name, FaceState& out);
 
